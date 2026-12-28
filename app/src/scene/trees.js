@@ -140,3 +140,38 @@ export function plantRows(file, w, d, { height = 0.8, gap = 0.45, per = 1.6, tin
   m.receiveShadow = true;
   return m;
 }
+
+// 仙草花：一叢叢紫色花穗種在畦上。xs：每一行的位置（沿 z 方向長 len 公尺）
+let flower = null;
+export function xiancaoRows(xs, len) {
+  const r = rng(27);
+  const cards = [];
+  const e = new THREE.Euler();
+  const steps = Math.round(len / 0.4);
+  for (const x of xs) {
+    for (let j = 0; j < steps; j++) {
+      const z = -len / 2 + (j + 0.5) * (len / steps) + (r() - 0.5) * 0.16;
+      const turn = r() * Math.PI;
+      const h = 0.78 + r() * 0.22;
+      for (let c = 0; c < 2; c++) {
+        cards.push(new THREE.Matrix4().compose(
+          new THREE.Vector3(x + (r() - 0.5) * 0.55, 0.1 + h / 2, z),
+          new THREE.Quaternion().setFromEuler(e.set((r() - 0.5) * 0.24, turn + c * (Math.PI / 2) + (r() - 0.5) * 0.5, (r() - 0.5) * 0.12)),
+          new THREE.Vector3(h * 1.4 * (r() < 0.5 ? -1 : 1), h, 1)));
+      }
+    }
+  }
+  if (!flower) {
+    flower = cardMat('xiancao.webp', { alphaTest: 0.4 }).clone();
+    flower.color.setRGB(0.92, 0.8, 0.98);
+    flower.emissive = new THREE.Color(0x140d14);
+    // 花片背面也用同一個朝上的法線，不然轉到背面的那幾片會變黑
+    flower.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+    };
+    flower.customProgramCacheKey = () => 'xiancao';
+  }
+  const m = new THREE.Mesh(cardCloud(cards, new THREE.Vector3(0, -6, 0)), flower);
+  m.receiveShadow = true;
+  return m;
+}

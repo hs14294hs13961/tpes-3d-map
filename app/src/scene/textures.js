@@ -547,6 +547,33 @@ export function netTexture() {
   });
 }
 
+// 雞舍旁的白石子地
+export function pebbleTexture() {
+  return cached('pebble', () => {
+    const { c, ctx } = makeCanvas(512, 512);
+    ctx.fillStyle = '#8d9090';
+    ctx.fillRect(0, 0, 512, 512);
+    let s = 7;
+    const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const tones = ['#f3f2ee', '#dfe0de', '#c3c7c9', '#aab0b4', '#e9e4da', '#98a0a6'];
+    for (let i = 0; i < 2600; i++) {
+      const x = rnd() * 512, y = rnd() * 512, a = 5 + rnd() * 8, b = a * (0.6 + rnd() * 0.3), t = rnd() * 3.14;
+      for (const ox of [0, -512, 512]) for (const oy of [0, -512, 512]) { // 超出邊界的補到另一側，接縫才接得起來
+        if (x + ox < -14 || x + ox > 526 || y + oy < -14 || y + oy > 526) continue;
+        ctx.fillStyle = 'rgba(60,64,66,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(x + ox + 1.5, y + oy + 2, a, b, t, 0, 6.29);
+        ctx.fill();
+        ctx.fillStyle = tones[i % tones.length];
+        ctx.beginPath();
+        ctx.ellipse(x + ox, y + oy, a, b, t, 0, 6.29);
+        ctx.fill();
+      }
+    }
+    return toTexture(c);
+  });
+}
+
 // 雞舍的鐵絲網
 export function meshTexture() {
   return cached('wiremesh', () => {

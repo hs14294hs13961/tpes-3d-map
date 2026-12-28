@@ -102,10 +102,55 @@ band = w // 24
 edge = sky.crop((0, 0, band, h))
 right = sky.crop((w - band, 0, w, h))
 grad = Image.linear_gradient('L').rotate(90).resize((band, h))
-sky.paste(Image.composite(edge.transpose(Image.FLIP_LEFT_RIGHT), right, ImageChops.invert(grad)), (w - band, 0))
+sky.paste(Image.composite(edge.transpose(Image.FLIP_LEFT_RIGHT), right, grad), (w - band, 0))
 save(sky, 'sky', (4096, 1024), 80)
 
 # 吹落葉的防水布、閱讀挑戰賽各月主視覺（quiz-blank 給還沒做主視覺的新主題用）
 save(load('t_tarp'), 'tarp', 512)
 for k in ('sep', 'oct', 'nov', 'blank'):
     save(load('q_' + k), 'quiz-' + k, (1024, 576), 84)
+
+
+# ---------- 仙草花：AI 把「透明格子」畫成白灰底，自己去背；邊緣往內收 1 像素，顏色往外補，才不會有白邊 ----------
+im = load('c_xiancao')
+r, g, b = im.split()
+hi = ImageChops.lighter(ImageChops.lighter(r, g), b)
+lo = ImageChops.darker(ImageChops.darker(r, g), b)
+colour = ImageChops.subtract(hi, lo).point(lambda v: 255 if v > 22 else 0)   # 有顏色的＝植物
+dark = lo.point(lambda v: 255 if v < 185 else 0)
+alpha = ImageChops.lighter(colour, dark).filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.7))
+solid = Image.composite(im, Image.new('RGB', im.size), alpha.point(lambda v: 255 if v > 200 else 0)).convert('RGBA')
+solid.putalpha(alpha.point(lambda v: 255 if v > 200 else 0))
+fill = Image.new('RGBA', im.size, (120, 110, 90, 255))
+for rad in (24, 10, 4, 2):
+    pre = solid.convert('RGBa').filter(ImageFilter.GaussianBlur(rad)).convert('RGBA')
+    pre.putalpha(pre.getchannel('A').point(lambda v: 255 if v > 8 else 0))
+    fill.alpha_composite(pre)
+fill.alpha_composite(solid)
+fill.putalpha(alpha)
+save(fill.crop(alpha.point(lambda v: 255 if v > 40 else 0).getbbox()), 'xiancao', (640, 456), 84)
+
+# ---------- 雞舍木板：裁成剛好 7 片，左右接縫淡化（重複貼用） ----------
+im = load('t_pine')
+w, h = im.size
+im = im.crop((0, int(h * 0.0067), w, int(h * 0.9767)))
+band = w // 8
+right = im.crop((w - band, 0, w, im.height))
+im = im.crop((0, 0, w - band, im.height))
+grad = Image.linear_gradient('L').rotate(90).resize((band, im.height))
+im.paste(Image.composite(im.crop((0, 0, band, im.height)), right, grad), (0, 0))
+im = ImageEnhance.Brightness(ImageEnhance.Color(im).enhance(0.82)).enhance(0.86)
+save(im, 'pine', 512)
+
+# ---------- 雞舍招牌：從實景照片裁，轉正、去掉橢圓外的木板 ----------
+from PIL import ImageDraw
+src = os.path.join(ROOT, '素材', '第一輪素材', 'S__168706089_0.jpg')
+if os.path.exists(src):
+    im = Image.open(src).convert('RGB')
+    k = im.width / 1500
+    quad = [v * k for v in (446, 339, 446, 409, 639, 421, 639, 354)]  # 左上、左下、右下、右上
+    sign = im.transform((512, 192), Image.QUAD, quad, Image.BICUBIC).convert('RGBA')
+    m = Image.new('L', (1024, 384), 0)
+    ImageDraw.Draw(m).ellipse((10, 10, 1014, 374), fill=255)
+    sign.putalpha(m.resize((512, 192), Image.LANCZOS))
+    sign.save(os.path.join(ROOT, 'app', 'public', 'textures', 'coop-sign.png'), optimize=True)

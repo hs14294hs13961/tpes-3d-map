@@ -663,9 +663,9 @@
       "w": 12.1,
       "d": 13.3,
       "rot": 0,
-      "description": "關西在地特色仙草的食農教育田。",
+      "description": "關西在地特色仙草的食農教育田，開花時是一整片紫色花穗。",
       "safetyItems": [],
-      "sand": true
+      "crop": "xiancao"
     },
     {
       "id": "zone-lawn-north",
@@ -967,13 +967,13 @@
       "id": "zone-coop",
       "kind": "hut",
       "name": "27號夢想雞舍",
-      "x": -40,
-      "z": 24.5,
-      "w": 4,
-      "d": 2.5,
+      "x": -41.7,
+      "z": 23.7,
+      "w": 4.6,
+      "d": 2.6,
       "h": 2.4,
       "rot": 0,
-      "description": "木造生態雞舍「27號夢想雞舍」，在校園西南角。",
+      "description": "木造生態雞舍「27號夢想雞舍」，正面朝水池：東邊是木屋和集蛋箱，西邊是鐵絲網活動區。",
       "safetyItems": [],
       "style": "coop"
     },

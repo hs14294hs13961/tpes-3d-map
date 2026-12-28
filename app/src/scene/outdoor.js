@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { gateParts, railSegments, pingpongBarrier } from './layout.js';
 import { mat, texMat, photoMat, box, cyl, flat, metricUV, gableRoof, shadowAll } from './parts.js';
 import { tileMat, groundMat, cardMat, photoPlaneMat, placeModel } from './assets.js';
-import { plantRows } from './trees.js';
+import { plantRows, xiancaoRows } from './trees.js';
+import { buildCoop } from './coop.js';
 import {
   playgroundTexture, accessibleTexture, parkingTexture, ribTexture, plaqueTexture,
   clinicFrontTexture, netTexture, meshTexture, plateTexture, flagTexture,
@@ -92,8 +93,19 @@ export function buildOutdoor(g, o) {
       return 1;
     }
     case 'farm': {
-      // 田：土壤底、一行行矮植物；sand：夾雜幾塊沙土地
-      g.add(flat(w, d, groundMat(o.sand ? 'lawn' : 'soil', 2.5), 0.03));
+      if (o.crop === 'xiancao') {
+        // 仙草田（照片）：南北向一行行高起的畦，邊緣露出黑色塑膠布，開花時是一整片紫色花穗；四周是草和沙土
+        g.add(flat(w, d, groundMat('lawn', 2.5), 0.03));
+        g.add(flat(w - 1, d - 1, groundMat('soil', 2.2, { tint: 0xfff0dc }), 0.045));
+        const n = Math.max(2, Math.round((w - 1.6) / 1.2));
+        const len = d - 2;
+        const xs = Array.from({ length: n }, (_, i) => -(w - 2.2) / 2 + (i * (w - 2.2)) / (n - 1));
+        for (const x of xs) g.add(box(0.98, 0.07, len + 0.2, mat(0x24272a), x, 0.05, 0), box(0.78, 0.17, len, tileMat('soil', 1.5), x, 0.085, 0));
+        g.add(xiancaoRows(xs, len));
+        return 1.1;
+      }
+      // 田：土壤底、一行行矮植物
+      g.add(flat(w, d, groundMat('soil', 2.5), 0.03));
       const rows = Math.max(2, Math.floor(d / 1.3));
       for (let i = 0; i < rows; i++) {
         const z = -d / 2 + 0.7 + i * ((d - 1.2) / Math.max(1, rows - 1));
@@ -182,10 +194,7 @@ export function buildOutdoor(g, o) {
     case 'hut': {
       const h = o.h ?? 2.5;
       if (o.style === 'coop') {
-        // 27號夢想雞舍：照實景做的 3D 模型，下面鋪白石子
-        g.add(flat(w + 1.2, d + 1.4, groundMat('concrete', 1, { macro: 0.2 }), 0.03));
-        placeModel(g, 'coop.glb', { fit: { w: w + 0.6 }, rotY: -Math.PI / 2 });
-        return h;
+        return buildCoop(g);
       }
       if (o.style === 'metal') {
         // 警衛室：白色浪板小屋，朝校內（+x）有鐵窗
