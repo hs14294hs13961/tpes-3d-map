@@ -345,46 +345,54 @@ function gear(ctx, x, y, r, color) {
   ctx.fill();
 }
 
-// 人工草皮遊戲區：齒輪、跳格子、白色雲朵、紫色腳印
+// 人工草皮遊戲區：齒輪、四瓣花、南北向的跳格子。位置照正上方空拍量，單位公尺，從西北角算起
 export function playgroundTexture(w, d) {
   return cached(`playground:${w}:${d}`, () => {
     const { c, ctx } = groundCanvas(w, d);
     ctx.fillStyle = '#6fa860';
     ctx.fillRect(0, 0, w, d);
-    // 鞦韆下方的齒輪（西側）
-    gear(ctx, w * 0.2, d * 0.62, 0.8, '#f3e9b8');
-    gear(ctx, w * 0.33, d * 0.62, 0.8, '#f3e9b8');
-    // 跳格子（東側）
-    const hx = w * 0.82;
-    const cell = 0.7;
-    ctx.lineWidth = 0.06;
-    ['#f8fafc', '#a855f7', '#f8fafc', '#ef4444', '#f8fafc', '#a855f7'].forEach((col, i) => {
-      ctx.fillStyle = col;
-      ctx.fillRect(hx - cell / 2, d * 0.2 + i * cell, cell, cell * 0.9);
+    // 鞦韆東側的兩個齒輪
+    gear(ctx, 3.3, 5.6, 0.75, '#f3e9b8');
+    gear(ctx, 2.7, 7.2, 0.75, '#f3e9b8');
+    // 四瓣花
+    const cream = '#f3ecc4';
+    for (const [x, y, color, turn] of [
+      [7.8, 4.2, cream, 0.2], [13.6, 4.4, '#8b3fb0', 0], [8.7, 9.3, '#cf3f46', 0.1],
+      [13.2, 10.7, cream, 0.3], [4.7, 12, '#2f8fdc', 0], [1, 11.2, cream, 0.2],
+    ]) {
+      ctx.fillStyle = color;
+      for (let i = 0; i < 4; i++) {
+        const a = turn + Math.PI / 4 + (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.ellipse(x + Math.cos(a) * 0.42, y + Math.sin(a) * 0.42, 0.46, 0.27, a, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // 跳格子：從南邊的 1 往北跳到 10
+    const hx = 19.1, cell = 0.58, south = 11;
+    const white = '#f8fafc', purple = '#8b3fb0', red = '#d9363e';
+    const rows = [[['1', red]], [['2', purple]], [['3', white]], [['4', white], ['5', purple], ['6', white]], [['7', white]], [['8', purple]], [['9', white]], [['10', red]]];
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    rows.forEach((row, i) => {
+      const y = south - (i + 0.5) * cell;
+      row.forEach(([n, color], j) => {
+        const x = hx + (j - (row.length - 1) / 2) * cell;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        if (n === '1') ctx.arc(x, y - cell / 2, cell * 0.75, 0, Math.PI);
+        else if (n === '10') { ctx.moveTo(x - cell * 0.75, y + cell / 2); ctx.lineTo(x + cell * 0.75, y + cell / 2); ctx.lineTo(x, y - cell * 0.5); }
+        else ctx.rect(x - cell / 2, y - cell / 2, cell, cell);
+        ctx.fill();
+        ctx.save();
+        ctx.translate(x, y + (n === '10' ? 0.12 : n === '1' ? -0.08 : 0));
+        ctx.scale(0.01, 0.01);
+        ctx.font = '700 38px sans-serif';
+        ctx.fillStyle = color === white ? purple : white;
+        ctx.fillText(n, 0, 0);
+        ctx.restore();
+      });
     });
-    // 雲朵
-    ctx.fillStyle = '#f1f5f9';
-    for (const [cx, cy] of [[w * 0.55, d * 0.8], [w * 0.7, d * 0.3]]) {
-      for (const [ox, oy, rr] of [[0, 0, 0.55], [0.6, 0.1, 0.45], [-0.55, 0.12, 0.42], [0.1, -0.35, 0.4]]) {
-        ctx.beginPath();
-        ctx.arc(cx + ox, cy + oy, rr, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    // 紫色腳印
-    ctx.fillStyle = '#9333ea';
-    for (let i = 0; i < 4; i++) {
-      const fx = w * 0.45 + i * 0.7;
-      const fy = d * 0.4 + (i % 2) * 0.4;
-      ctx.beginPath();
-      ctx.ellipse(fx, fy, 0.22, 0.28, 0, 0, Math.PI * 2);
-      ctx.fill();
-      for (const k of [-1, 0, 1]) {
-        ctx.beginPath();
-        ctx.arc(fx + k * 0.18, fy - 0.36, 0.08, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
     return toTexture(c, false);
   });
 }

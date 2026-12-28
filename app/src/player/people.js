@@ -166,7 +166,7 @@ function bakeLogo(root, logo, spec, { cover, erase }) {
 
 // 走路時大腿往後擺，原本屁股的皮膚跟著大腿轉，左右兩半就一上一下錯開（從背後拉近看很嚇人）。
 // 把髖關節附近和以上的皮膚改成跟著骨盆，往下一小段再慢慢交還給大腿；背面的屁股比正面的大腿根低，所以背面多留一點。
-const HIP_BAND = 0.3; // 交接區的長度，佔大腿長度的比例
+const HIP_BAND = 0.42; // 交接區的長度，佔大腿長度的比例
 export function firmHips(root) {
   root.updateMatrixWorld(true);
   let mesh;
@@ -182,7 +182,7 @@ export function firmHips(root) {
   const v = new THREE.Vector3();
   for (let i = 0; i < si.count; i++) {
     mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
-    const top = joint.y - (v.z < joint.z ? band * 0.6 : 0); // 這個高度以上完全跟著骨盆
+    const top = joint.y - band * (v.z < joint.z ? 0.45 : 0.4); // 這個高度以上完全跟著骨盆（前面包含衣服下襬，抬腿時才不會被扯起來）
     const f = 1 - THREE.MathUtils.smoothstep(top - v.y, 0, band);
     if (f <= 0) continue;
     const idx = get.map((g) => si[g](i)), w = get.map((g) => sw[g](i));
@@ -230,8 +230,11 @@ export function lowerArms(root) {
 // 動作檔只有骨架（tools/models/extract_motion.py 抽出來的），全部人物共用。
 // 每個人的站姿、骨頭長度都不同，所以搬「世界座標裡轉了多少」，不直接套骨頭角度。
 const MOVES = { walk: 'move-walk.glb', run: 'move-run.glb' };
-// 動作來自一般身材的人，Q 版人物身體比較圓，手臂要往外張開才不會黏在身上、插進衣服裡。單位：弧度
-const ARM_OUT = { walk: 0.4, run: 0.42 };
+// 動作來自一般身材的人，Q 版人物身體比較圓，手臂要往外張開一點點，才不會黏在身上、插進衣服裡。單位：弧度
+const ARM_OUT = { walk: 0.14, run: 0.2 };
+// 同樣因為身體圓，腰照原動作彎會把肚子擠出皺褶：骨盆與脊椎只取一部分的轉動（1＝照原動作）
+const TORSO = { walk: 0.6, run: 0.5 };
+const BEND = 0.3; // 脊椎相對骨盆多彎的部分再打折
 const LIMBS = ['LeftArm', 'LeftForeArm', 'RightArm', 'RightForeArm', 'LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg'];
 const FPS = 30;
 
@@ -281,7 +284,7 @@ function retarget(name, move, tgt) {
   const first = V(), last = V();
   action.time = 0; mixer.update(0); src.updateMatrixWorld(true); sb.Hips.getWorldPosition(first);
   action.time = clip.duration - 1e-4; mixer.update(0); src.updateMatrixWorld(true); sb.Hips.getWorldPosition(last);
-  const out = new THREE.Vector3(0, 0, 1), w = Q(), p = V();
+  const out = new THREE.Vector3(0, 0, 1), w = Q(), p = V(), pelvis = Q();
   for (let i = 0; i <= N; i++) {
     action.time = Math.min((i / N) * clip.duration, clip.duration - 1e-4);
     mixer.update(0);
@@ -293,8 +296,10 @@ function retarget(name, move, tgt) {
     tb.Hips.position.copy(upper.worldToLocal(p.multiplyScalar(k).add(hipT)));
     for (const n of names) { // 由上往下，先算父骨頭再算子骨頭
       sb[n].getWorldQuaternion(w).multiply(rest[n].sInv);
+      if (n === 'Hips') pelvis.copy(w.slerp(Q(), 1 - TORSO[name]));
+      if (n.startsWith('Spine')) w.slerp(pelvis, 1 - BEND);
       if (n === 'LeftArm' || n === 'RightArm') w.premultiply(Q().setFromAxisAngle(out, (n === 'LeftArm' ? 1 : -1) * ARM_OUT[name]));
-      if (n === 'LeftForeArm' || n === 'RightForeArm') w.premultiply(Q().setFromAxisAngle(out, (n === 'LeftForeArm' ? 1 : -1) * ARM_OUT[name] * 0.6));
+      if (n === 'LeftForeArm' || n === 'RightForeArm') w.premultiply(Q().setFromAxisAngle(out, (n === 'LeftForeArm' ? 1 : -1) * ARM_OUT[name] * 0.2));
       w.multiply(rest[n].t0);
       tb[n].quaternion.copy(tb[n].parent.getWorldQuaternion(Q()).invert().multiply(w));
       tb[n].updateMatrixWorld(true);

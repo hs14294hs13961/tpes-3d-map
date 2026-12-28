@@ -127,29 +127,18 @@ export function buildOutdoor(g, o) {
     }
     case 'carport': {
       const h = o.h ?? 3;
-      // 鐵皮頂已經拆掉（2026-12），只剩鋼管柱、斜樑和縱向的橫桿
+      // 鐵皮頂和橫樑都拆掉了（2026-12），只留下立在地上的鋼管柱與水泥柱腳
       const steel = mat(0x8f959b);
-      const beam = mat(0x7b5a4a); // 樑還留著鐵鏽
       const n = Math.max(2, Math.round(d / 5) + 1);
       const front = w / 2 - 0.5; // 前排柱比較高
-      const post = (x, y, z) => {
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, y, 10), steel);
-        m.position.set(x, y / 2, z);
-        m.castShadow = true;
-        g.add(m);
-      };
-      const slope = Math.atan2(0.6, front * 2);
       for (let i = 0; i < n; i++) {
         const z = -d / 2 + 0.3 + (i * (d - 0.6)) / (n - 1);
-        post(front, h, z);
-        post(-front, h - 0.6, z);
-        const b = box((front * 2) / Math.cos(slope) + 0.6, 0.16, 0.1, beam, 0, h - 0.26, z);
-        b.rotation.z = slope;
-        g.add(b);
-      }
-      for (let i = 0; i < 4; i++) {
-        const x = -front + (i * front * 2) / 3;
-        g.add(box(0.08, 0.1, d - 0.3, beam, x, h - 0.6 + ((x + front) / (front * 2)) * 0.6 + 0.07, 0));
+        for (const [x, y] of [[front, h], [-front, h - 0.6]]) {
+          const post = cyl(0.09, 0.09, y, steel, x, y / 2, z, 12);
+          const foot = box(0.36, 0.34, 0.36, mat(0xb9b2a6), x, 0.17, z);
+          post.castShadow = foot.castShadow = true;
+          g.add(post, foot);
+        }
       }
       g.add(flat(w, d, groundMat('concrete', 3), 0.025));
       // 停著的車：車頭朝外（+x），顏色照照片
@@ -539,67 +528,68 @@ function buildTreehouse(g, o, w, d) {
   return h;
 }
 
-// 鞦韆：兩個深灰色拱形（倒 U）架並排，西邊一格一般座椅、東邊一格鳥巢鞦韆
+// 鞦韆（照片＋空拍）：南北向，三個深灰色倒 U 拱架，拱頂用一根長橫桿串起來；
+// 南邊一格一般座椅、北邊（靠圍牆）一格鳥巢鞦韆，往東西方向擺盪。長邊是 d（沿 z）
 function buildSwing(g, o, w, d) {
   const h = o.h ?? 2.6;
   const steel = mat(0x3b4148);
-  const rc = 0.45; // 轉角圓弧半徑
-  const bay = w / 2;
-  for (let b = 0; b < 2; b++) {
-    const x0 = -w / 2 + b * bay + 0.15;
-    const x1 = x0 + bay - 0.3;
-    for (const x of [x0, x1]) g.add(cyl(0.07, 0.07, h - rc, steel, x, (h - rc) / 2, 0, 10));
-    const beam = cyl(0.07, 0.07, x1 - x0 - rc * 2, steel, (x0 + x1) / 2, h, 0, 10);
-    beam.rotation.z = Math.PI / 2;
-    g.add(beam);
-    for (const [x, start] of [[x0 + rc, Math.PI / 2], [x1 - rc, 0]]) {
-      const arc = new THREE.Mesh(new THREE.TorusGeometry(rc, 0.07, 6, 10, Math.PI / 2), steel);
-      arc.rotation.z = start;
-      arc.position.set(x, h - rc, 0);
-      g.add(arc);
-    }
-    const cx = (x0 + x1) / 2;
-    const chain = mat(0x6b7280);
-    if (b === 0) {
-      for (const sx of [-0.25, 0.25]) g.add(cyl(0.012, 0.012, h - 0.55, chain, cx + sx, (h + 0.55) / 2, 0, 4));
-      g.add(box(0.6, 0.05, 0.22, mat(0x111827), cx, 0.52, 0));
-    } else {
-      for (const [sx, sz] of [[-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]]) {
-        const rope = cyl(0.012, 0.012, h - 0.6, chain, cx + sx * 0.5, (h + 0.6) / 2, sz * 0.5, 4);
-        g.add(rope);
-      }
-      const nest = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.07, 8, 24).rotateX(Math.PI / 2), mat(0x111827));
-      nest.position.set(cx, 0.6, 0);
-      g.add(nest);
-      g.add(cyl(0.48, 0.48, 0.03, mat(0x1f2937), cx, 0.6, 0, 20));
-    }
+  const chain = mat(0x6b7280);
+  const black = mat(0x111827);
+  const r = w / 2 - 0.08; // 拱頂半圓
+  const end = d / 2 - 0.1;
+  for (const z of [-end, 0, end]) {
+    for (const x of [-r, r]) g.add(cyl(0.08, 0.08, h - r, steel, x, (h - r) / 2, z, 12));
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.08, 8, 20, Math.PI), steel);
+    arc.position.set(0, h - r, z);
+    g.add(arc);
   }
-  // 兩格之間的連接橫桿
-  const link = cyl(0.07, 0.07, 0.3, steel, -w / 2 + bay, h, 0, 8);
-  link.rotation.z = Math.PI / 2;
-  g.add(link);
+  const beam = cyl(0.08, 0.08, end * 2, steel, 0, h, 0, 12);
+  beam.rotation.x = Math.PI / 2;
+  g.add(beam);
+  const rope = (from, to) => {
+    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
+    const m = cyl(0.016, 0.016, a.distanceTo(b), chain, 0, 0, 0, 5);
+    m.position.lerpVectors(a, b, 0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), a.sub(b).normalize());
+    g.add(m);
+  };
+  // 南：一般座椅
+  const zs = end / 2;
+  for (const k of [-0.27, 0.27]) rope([0, h, zs + k], [0, 0.52, zs + k]);
+  g.add(box(0.22, 0.05, 0.6, black, 0, 0.52, zs));
+  // 北：鳥巢
+  const zn = -end / 2;
+  for (const kz of [-1, 1]) for (const kx of [-1, 1]) rope([0, h, zn + kz * 0.6], [kx * 0.36, 0.62, zn + kz * 0.36]);
+  const nest = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.07, 8, 24).rotateX(Math.PI / 2), black);
+  nest.position.set(0, 0.6, zn);
+  g.add(nest, cyl(0.48, 0.48, 0.03, mat(0x1f2937), 0, 0.6, zn, 20));
   shadowAll(g);
   return h;
 }
 
-// 四人翹翹板：灰色長框＋兩端座板，四角是彩色動物造型木板
-function buildSeesaw(g, w, d) {
+// 四人翹翹板（照片＋空拍）：南北向，灰色長框＋兩端座板，四角是彩色造型木板。長邊是 depth（沿 z）
+function buildSeesaw(root, width, depth) {
+  // 先當成橫的做，最後整組轉 90 度：做的時候 +x＝南、+z＝西
+  const g = new THREE.Group();
+  const w = depth, d = width;
+  g.rotation.y = -Math.PI / 2;
+  root.add(g);
   const gray = mat(0x9ca3af);
-  g.add(cyl(0.18, 0.2, 0.45, mat(0x111827), -0.25, 0.22, 0, 10));
-  g.add(cyl(0.18, 0.2, 0.45, mat(0x111827), 0.25, 0.22, 0, 10));
+  g.add(cyl(0.18, 0.2, 0.45, mat(0x111827), -0.25, 0.22, -(d / 2 - 0.3), 10), cyl(0.18, 0.2, 0.45, mat(0x111827), -0.25, 0.22, d / 2 - 0.3, 10));
+  g.add(cyl(0.18, 0.2, 0.45, mat(0x111827), 0.25, 0.22, -(d / 2 - 0.3), 10), cyl(0.18, 0.2, 0.45, mat(0x111827), 0.25, 0.22, d / 2 - 0.3, 10));
   const frame = new THREE.Group();
   frame.position.y = 0.5;
   frame.rotation.z = 0.06;
-  for (const sz of [-1, 1]) frame.add(box(w, 0.08, 0.08, gray, 0, 0, sz * 0.45));
-  frame.add(box(1.0, 0.04, 0.9, mat(0xa1a1aa), 0, 0.03, 0));
+  for (const sz of [-1, 1]) frame.add(box(w, 0.08, 0.08, gray, 0, 0, sz * (d / 2 - 0.16)));
+  frame.add(box(1.2, 0.04, d - 0.4, mat(0xa1a1aa), 0, 0.03, 0));
   for (const sx of [-1, 1]) {
-    frame.add(box(0.45, 0.06, d, mat(0x9ca3af), sx * (w / 2 - 0.25), 0.05, 0));
+    frame.add(box(0.45, 0.06, d - 0.25, mat(0x9ca3af), sx * (w / 2 - 0.25), 0.05, 0));
     const handle = cyl(0.025, 0.025, d * 0.8, mat(0xd1d5db), sx * (w / 2 - 0.75), 0.45, 0, 6);
     handle.rotation.x = Math.PI / 2;
     frame.add(handle);
   }
-  // 四角造型板：紅（高）、黃（圓）、藍（圓）、黑（齒輪）
-  const panels = [[-1, -1, 0xef4444, 'tall'], [-1, 1, 0xfacc15, 'round'], [1, -1, 0x2563eb, 'round'], [1, 1, 0x111827, 'gear']];
+  // 四角造型板：西北紅（高）、東北黃（圓）、西南藍（天鵝）、東南黑（齒輪）
+  const panels = [[-1, 1, 0xe5484d, 'tall'], [-1, -1, 0xe0b84c, 'round'], [1, 1, 0x1d9bdb, 'swan'], [1, -1, 0x1b1d20, 'gear']];
   for (const [sx, sz, color, shape] of panels) {
     const s = new THREE.Shape();
     if (shape === 'tall') {
@@ -613,13 +603,21 @@ function buildSeesaw(g, w, d) {
         const rr = i % 2 ? 0.32 : 0.38;
         s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * rr, 0.45 + Math.sin(a) * rr);
       }
+    } else if (shape === 'swan') { // 身體在外側，脖子往上伸
+      s.moveTo(0.4, -0.12);
+      s.bezierCurveTo(0.5, 0.15, 0.25, 0.3, -0.08, 0.32);
+      s.bezierCurveTo(-0.02, 0.55, -0.05, 0.95, -0.28, 0.95);
+      s.bezierCurveTo(-0.5, 0.95, -0.48, 0.7, -0.36, 0.6);
+      s.lineTo(-0.36, 0.3);
+      s.bezierCurveTo(-0.62, 0.25, -0.5, -0.05, -0.2, -0.12);
+      s.bezierCurveTo(0, -0.18, 0.25, -0.2, 0.4, -0.12);
     } else {
       s.absarc(0, 0.42, 0.34, 0, Math.PI * 2, false);
     }
     // 板子沿著長框兩側立起來（板面朝 ±z）
     const geo = new THREE.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false }).translate(0, 0, -0.02);
     const m = new THREE.Mesh(geo, mat(color));
-    m.position.set(sx * (w / 2 - 0.3), 0.05, sz * 0.5);
+    m.position.set(sx * (w / 2 - 0.3), { gear: -0.2, round: -0.1 }[shape] ?? 0.05, sz * (d / 2 - 0.1));
     frame.add(m);
   }
   g.add(frame);
