@@ -1,15 +1,13 @@
 // 地面類物件：地表、空拍底圖、道路、跑道、球場。
 // 跑道與球場用 canvas 畫成貼圖，尺寸全部以公尺計算。
 import * as THREE from 'three';
+import { groundMat } from './assets.js';
 
-const PPM = 20; // 貼圖解析度：每公尺 20 像素
+const PPM = 28; // 貼圖解析度：每公尺 28 像素
 
 export function makeGroundPlane() {
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(420, 320).rotateX(-Math.PI / 2),
-    new THREE.MeshLambertMaterial({ color: 0xa9c48f })
-  );
-  mesh.position.set(0, -0.02, 0);
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(470, 48).rotateX(-Math.PI / 2), groundMat('lawn', 4, { macro: 0.9 }));
+  mesh.position.set(0, -0.03, 0);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -59,13 +57,13 @@ export function makeRoad(road) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x5b6470, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, groundMat('asphalt', 4, { macro: 0.5 }));
   mesh.position.y = 0.01;
   mesh.receiveShadow = true;
   return mesh;
 }
 
-function canvasPlane(w, d, draw) {
+function canvasPlane(w, d, draw, surface) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(w * PPM);
   canvas.height = Math.ceil(d * PPM);
@@ -75,7 +73,7 @@ function canvasPlane(w, d, draw) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true });
+  const mat = groundMat(surface.name, surface.meters, { map: tex, macro: surface.macro ?? 0.6, detail: surface.detail ?? 0.9 }); // 線和底色用畫的，顆粒感來自照片材質
   mat.userData.disposable = true; // 每次重畫都會重做，舊的要釋放
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), mat);
   mesh.receiveShadow = true;
@@ -107,14 +105,16 @@ export function makeTrack(t) {
       ctx.arc(-hs, 0, r, Math.PI / 2, Math.PI * 1.5);
       ctx.closePath();
     };
-    const red = '#b9503f';
+    const red = '#97594b';
     ctx.fillStyle = red;
     for (const b of bands) ctx.fillRect(b.x0, b.z0, b.x1 - b.x0, b.z1 - b.z0);
     stadium(outer);
     ctx.fill();
-    ctx.fillStyle = '#7fae5a';
+    // 跑道內側挖空，露出下面的草地
+    ctx.globalCompositeOperation = 'destination-out';
     stadium(R);
     ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
 
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.lineWidth = 0.08;
@@ -148,7 +148,7 @@ export function makeTrack(t) {
       ctx.fillText(String(i + 1), 0, 0);
       ctx.restore();
     }
-  });
+  }, { name: 'track', meters: 2.5 });
   mesh.position.set((xmin + xmax) / 2, 0.03, (zmin + zmax) / 2);
   return mesh;
 }
@@ -157,7 +157,7 @@ export function makeTrack(t) {
 // 以 FIBA 尺寸畫線，球場比 28×15 小時會等比縮小
 export function makeCourt(c) {
   const mesh = canvasPlane(c.w, c.d, ctx => {
-    ctx.fillStyle = c.color || '#3f9d5a';
+    ctx.fillStyle = c.color || '#5a9a63';
     ctx.fillRect(0, 0, c.w, c.d);
     const L = Math.min(28, c.w - 1.5);
     const W = Math.min(15, c.d - 1.5);
@@ -217,7 +217,7 @@ export function makeCourt(c) {
         ctx.stroke();
       }
     }
-  });
+  }, { name: 'courtgreen', meters: 3, detail: 1 });
   mesh.position.y = 0.06;
   return mesh;
 }

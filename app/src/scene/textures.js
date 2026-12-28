@@ -1,22 +1,9 @@
 // 程式畫的貼圖（canvas）：外牆、走廊牆、磨石子地磚、山牆、班牌、地面標線…
 // 尺寸都以公尺計算；同樣內容只畫一次（快取）。依照第三輪實景照片調整配色。
 import * as THREE from 'three';
+import { image } from './assets.js';
 
 const cache = new Map();
-let logoImg = null;
-
-// 班牌要畫校徽，先把圖片載好（main.js 開場時等這一步）
-export function preloadTextureImages() {
-  return new Promise(resolve => {
-    const img = new Image();
-    img.onload = () => {
-      logoImg = img;
-      resolve();
-    };
-    img.onerror = () => resolve(); // 沒有校徽也能畫，只是少了圖案
-    img.src = './public/logo.png';
-  });
-}
 
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -65,123 +52,60 @@ const CREAM = '#efe9dc';
 const FRAME = '#4a3427'; // 深咖啡色鋁窗框
 const GLASS = '#5f7486';
 
-// 2 m × 2 m 的洗石子
-export function graniteTexture() {
-  return cached('granite', () => {
-    const { c, ctx } = makeCanvas(256, 256);
-    speckle(ctx, 0, 0, 256, 256, GRANITE, 3);
-    return toTexture(c);
-  });
+// 把照片材質畫進 canvas：px＝每公尺像素、meters＝一張圖涵蓋幾公尺
+function fillPhoto(ctx, name, x, y, w, h, px, meters, fallback) {
+  const img = image(name);
+  if (!img) {
+    ctx.fillStyle = fallback;
+    ctx.fillRect(x, y, w, h);
+    return;
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  const t = meters * px;
+  for (let i = x; i < x + w; i += t) for (let j = y; j < y + h; j += t) ctx.drawImage(img, i, j, t + 1, t + 1);
+  ctx.restore();
 }
 
-// 1 m × 1 m（兩片 0.5 m）灰白磨石子地磚
-export function floorTileTexture() {
-  return cached('floortile', () => {
-    const { c, ctx } = makeCanvas(128, 128);
-    speckle(ctx, 0, 0, 128, 128, '#d9d8d2', 5, 1.4);
-    ctx.strokeStyle = 'rgba(150,150,145,0.8)';
-    ctx.lineWidth = 1.5;
-    for (const p of [0, 64, 128]) {
-      ctx.beginPath();
-      ctx.moveTo(p, 0);
-      ctx.lineTo(p, 128);
-      ctx.moveTo(0, p);
-      ctx.lineTo(128, p);
-      ctx.stroke();
-    }
-    return toTexture(c);
-  });
-}
-
-// 兩段式鋁窗（下段推拉窗＋上段氣窗），部分窗格拉著窗簾
-function drawWindow(ctx, x, y, w, h, px, seed = 1) {
-  const r = rng(seed);
+// 一扇鋁窗：用實景風格的窗戶照片，照片沒載到就畫簡單的框和玻璃
+function drawWindow(ctx, x, y, w, h) {
+  const img = image('winext');
+  if (img) return ctx.drawImage(img, x, y, w, h);
   ctx.fillStyle = FRAME;
   ctx.fillRect(x, y, w, h);
-  const f = Math.max(2, 0.06 * px);
-  const transom = h * 0.3;
-  const panes = Math.max(2, Math.round(w / (0.9 * px)));
-  const pw = (w - f) / panes;
-  for (const [ty, th] of [[y + f, transom - f * 1.5], [y + transom + f / 2, h - transom - f * 1.5]]) {
-    for (let i = 0; i < panes; i++) {
-      const gx = x + f + i * pw;
-      const gw = pw - f;
-      ctx.fillStyle = GLASS;
-      ctx.fillRect(gx, ty, gw, th);
-      ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      ctx.fillRect(gx, ty, gw, th * 0.35);
-      // 下段窗格有一半拉著米色窗簾
-      if (ty > y + f && r() < 0.5) {
-        ctx.fillStyle = 'rgba(236,228,210,0.85)';
-        const cw = gw * (0.3 + r() * 0.4);
-        ctx.fillRect(r() < 0.5 ? gx : gx + gw - cw, ty, cw, th);
-      }
-    }
-  }
+  ctx.fillStyle = GLASS;
+  for (let i = 0; i < 4; i++) ctx.fillRect(x + 4 + (i * w) / 4, y + 4, w / 4 - 8, h - 8);
 }
 
-// 建物外牆貼圖：一格 4 m 寬 × 樓高，每格一扇窗
-//   ext：洗石子外牆；corr：走廊側（上半米白、下 1 m 洗石子）；end：山牆面（洗石子、沒有窗）
+// 建物外牆貼圖：一格 4 m 寬 × 樓高
+//   ext：洗石子外牆＋一扇窗；corr：走廊側（上半米白、下 1 m 洗石子）；end：山牆面（洗石子、沒有窗）
 export const BAY_W = 4;
 export function facadeTexture(kind, fh) {
   return cached(`facade:${kind}:${fh}`, () => {
-    const px = 64;
+    const px = 112;
     const { c, ctx } = makeCanvas(BAY_W * px, fh * px);
     const y = m => c.height - m * px; // 由下往上量
+    fillPhoto(ctx, 'granite', 0, 0, c.width, c.height, px, 2, GRANITE);
     if (kind === 'corr') {
       ctx.fillStyle = CREAM;
-      ctx.fillRect(0, 0, c.width, c.height);
-      speckle(ctx, 0, y(1.0), c.width, 1.0 * px, GRANITE, 7);
-    } else {
-      speckle(ctx, 0, 0, c.width, c.height, GRANITE, kind === 'end' ? 11 : 9);
+      ctx.fillRect(0, 0, c.width, y(1.0));
     }
-    if (kind !== 'end') drawWindow(ctx, 0.5 * px, y(2.8), 3.0 * px, 1.8 * px, px, kind === 'corr' ? 3 : 4);
+    if (kind === 'ext') {
+      const [wx, wy, ww, wh] = [0.45 * px, y(2.95), 3.1 * px, 1.95 * px];
+      drawWindow(ctx, wx, wy, ww, wh);
+      ctx.fillStyle = 'rgba(0,0,0,0.28)'; // 窗楣的陰影
+      ctx.fillRect(wx, wy, ww, 0.09 * px);
+      ctx.fillStyle = '#c9c9c3';
+      ctx.fillRect(wx - 0.08 * px, y(1.0), ww + 0.16 * px, 0.08 * px);
+      // 每層樓板的水平線條與兩側柱線
+      ctx.fillStyle = 'rgba(40,40,40,0.16)';
+      ctx.fillRect(0, 0, c.width, 0.05 * px);
+      ctx.fillRect(0, 0, 0.03 * px, c.height);
+      ctx.fillRect(c.width - 0.03 * px, 0, 0.03 * px, c.height);
+    }
     return toTexture(c);
-  });
-}
-
-// 教室朝走廊的那一面：牆、窗、門（門在右端，從走廊看過去）
-// kind：'room'（一般）、'wc'（化妝室：門洞＋高窗）
-export function roomFacadeTexture(len, fh, kind = 'room', seed = 1) {
-  const key = `room:${len.toFixed(2)}:${fh}:${kind}:${seed}`;
-  return cached(key, () => {
-    const px = 40;
-    const { c, ctx } = makeCanvas(len * px, fh * px);
-    const y = m => c.height - m * px;
-    ctx.fillStyle = CREAM;
-    ctx.fillRect(0, 0, c.width, c.height);
-    speckle(ctx, 0, y(1.0), c.width, 1.0 * px, GRANITE, 13 + seed);
-    // 窗台
-    ctx.fillStyle = '#b9b9b3';
-    ctx.fillRect(0, y(1.04), c.width, 0.06 * px);
-    const doorW = 1.0;
-    const doorX = len - 0.5 - doorW;
-    if (kind === 'wc') {
-      // 化妝室：沒有門扇的門洞，旁邊是高窗
-      ctx.fillStyle = '#3b3f45';
-      ctx.fillRect(doorX * px, y(2.3), (doorW + 0.3) * px, 2.3 * px);
-      for (let x = 0.5; x + 1.3 < doorX - 0.3; x += 1.8) drawWindow(ctx, x * px, y(2.8), 1.3 * px, 0.6 * px, px, seed + x);
-    } else {
-      // 兩段式窗戶，窗與窗之間留 0.25 m 牆
-      const span = doorX - 0.6;
-      const n = Math.max(1, Math.round(span / 2.6));
-      const ww = (span - (n - 1) * 0.25) / n;
-      for (let i = 0; i < n; i++) drawWindow(ctx, (0.3 + i * (ww + 0.25)) * px, y(2.8), ww * px, 1.8 * px, px, seed * 7 + i);
-      // 深咖啡色門：上半玻璃、上方氣窗
-      ctx.fillStyle = FRAME;
-      ctx.fillRect(doorX * px, y(2.8), doorW * px, 2.8 * px);
-      ctx.fillStyle = GLASS;
-      ctx.fillRect((doorX + 0.08) * px, y(2.72), (doorW - 0.16) * px, 0.45 * px);
-      ctx.fillRect((doorX + 0.15) * px, y(2.0), (doorW - 0.3) * px, 0.85 * px);
-      ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      ctx.fillRect((doorX + 0.15) * px, y(2.0), (doorW - 0.3) * px, 0.3 * px);
-      ctx.fillStyle = '#d6d3cb'; // 門把
-      ctx.fillRect((doorX + 0.1) * px, y(1.05), 0.12 * px, 0.05 * px);
-    }
-    // 門口地上的門檻
-    ctx.fillStyle = '#c9c3b5';
-    ctx.fillRect(doorX * px, y(0.05), doorW * px, 0.05 * px);
-    return toTexture(c, false);
   });
 }
 
@@ -189,7 +113,7 @@ export function roomFacadeTexture(len, fh, kind = 'room', seed = 1) {
 export function gableTexture(S, rise) {
   const key = `gable:${S.toFixed(2)}:${rise.toFixed(2)}`;
   return cached(key, () => {
-    const px = 40;
+    const px = 72;
     const { c, ctx } = makeCanvas(S * px, rise * px);
     ctx.fillStyle = '#eef0ec';
     ctx.fillRect(0, 0, c.width, c.height);
@@ -348,8 +272,8 @@ export function signTexture(sign) {
       ctx.lineTo(62, 98);
       ctx.closePath();
       ctx.fill();
-    } else if (logoImg) {
-      ctx.drawImage(logoImg, 18, 30, 84, 84);
+    } else if (image('logo')) {
+      ctx.drawImage(image('logo'), 18, 30, 84, 84);
     }
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
@@ -398,7 +322,7 @@ export function flagTexture() {
 
 // ---------- 地面：遊戲區、停車格、稻田 ----------
 // 回傳「每公尺 ppm 像素」的 canvas 與畫筆（已縮放成公尺、原點在左上角）
-function groundCanvas(w, d, ppm = 20) {
+function groundCanvas(w, d, ppm = 40) {
   const { c, ctx } = makeCanvas(w * ppm, d * ppm);
   ctx.scale(ppm, ppm);
   return { c, ctx };
@@ -415,7 +339,7 @@ function gear(ctx, x, y, r, color) {
   }
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#4caf50';
+  ctx.fillStyle = '#6fa860';
   ctx.beginPath();
   ctx.arc(x, y, r * 0.5, 0, Math.PI * 2);
   ctx.fill();
@@ -425,13 +349,8 @@ function gear(ctx, x, y, r, color) {
 export function playgroundTexture(w, d) {
   return cached(`playground:${w}:${d}`, () => {
     const { c, ctx } = groundCanvas(w, d);
-    ctx.fillStyle = '#4caf50';
+    ctx.fillStyle = '#6fa860';
     ctx.fillRect(0, 0, w, d);
-    const r = rng(17);
-    for (let i = 0; i < 900; i++) {
-      ctx.fillStyle = r() < 0.5 ? 'rgba(40,110,45,0.35)' : 'rgba(120,200,110,0.3)';
-      ctx.fillRect(r() * w, r() * d, 0.15, 0.15);
-    }
     // 鞦韆下方的齒輪（西側）
     gear(ctx, w * 0.2, d * 0.62, 0.8, '#f3e9b8');
     gear(ctx, w * 0.33, d * 0.62, 0.8, '#f3e9b8');
@@ -522,11 +441,6 @@ export function parkingTexture(w, d) {
     const { c, ctx } = groundCanvas(w, d);
     ctx.fillStyle = '#7a7d80';
     ctx.fillRect(0, 0, w, d);
-    const r = rng(23);
-    for (let i = 0; i < 500; i++) {
-      ctx.fillStyle = r() < 0.5 ? 'rgba(40,40,40,0.25)' : 'rgba(200,200,200,0.2)';
-      ctx.fillRect(r() * w, r() * d, 0.1, 0.1);
-    }
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 0.1;
     const n = 3;
@@ -544,24 +458,6 @@ export function parkingTexture(w, d) {
   });
 }
 
-// 水稻田：一行一行的秧苗與水面
-export function paddyTexture(w, d) {
-  return cached(`paddy:${w}:${d}`, () => {
-    const { c, ctx } = groundCanvas(w, d, 8);
-    ctx.fillStyle = '#6f8f4a';
-    ctx.fillRect(0, 0, w, d);
-    ctx.strokeStyle = 'rgba(160,205,95,0.9)';
-    ctx.lineWidth = 0.18;
-    for (let x = 0.2; x < w; x += 0.35) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, d);
-      ctx.stroke();
-    }
-    return toTexture(c, false);
-  });
-}
-
 // ---------- 其他小貼圖 ----------
 // 浪板（鐵皮屋）：每 0.2 m 一道肋
 export function ribTexture(base, rib) {
@@ -571,58 +467,6 @@ export function ribTexture(base, rib) {
     ctx.fillRect(0, 0, 64, 64);
     ctx.fillStyle = rib;
     for (let x = 0; x < 64; x += 12.8) ctx.fillRect(x, 0, 3, 64);
-    return toTexture(c);
-  });
-}
-
-// 紅磚（1 m × 1 m）
-export function brickTexture() {
-  return cached('brick', () => {
-    const { c, ctx } = makeCanvas(128, 128);
-    ctx.fillStyle = '#d8cfc2';
-    ctx.fillRect(0, 0, 128, 128);
-    const r = rng(31);
-    const bh = 128 / 15;
-    const bw = 128 / 4.5;
-    for (let row = 0; row < 15; row++) {
-      const off = row % 2 ? bw / 2 : 0;
-      for (let x = -off; x < 128; x += bw) {
-        const v = 0.85 + r() * 0.2;
-        ctx.fillStyle = `rgb(${Math.round(160 * v)},${Math.round(76 * v)},${Math.round(58 * v)})`;
-        ctx.fillRect(x + 1, row * bh + 1, bw - 2, bh - 2);
-      }
-    }
-    return toTexture(c);
-  });
-}
-
-// 溪石擋土牆（2 m × 1.4 m 一格）
-export function stoneTexture() {
-  return cached('stone', () => {
-    const { c, ctx } = makeCanvas(160, 112);
-    ctx.fillStyle = '#4a4e4c';
-    ctx.fillRect(0, 0, 160, 112);
-    const r = rng(41);
-    for (let i = 0; i < 70; i++) {
-      const v = 150 + Math.round(r() * 70);
-      ctx.fillStyle = `rgb(${v},${v - 4},${v - 12})`;
-      ctx.beginPath();
-      ctx.ellipse(r() * 160, r() * 112, 5 + r() * 7, 4 + r() * 5, r() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    return toTexture(c);
-  });
-}
-
-// 白色粉刷圍牆（每 3.2 m 一個框）
-export function plasterTexture() {
-  return cached('plaster', () => {
-    const { c, ctx } = makeCanvas(128, 64);
-    ctx.fillStyle = '#ecebe6';
-    ctx.fillRect(0, 0, 128, 64);
-    ctx.strokeStyle = 'rgba(150,150,145,0.6)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(10, 10, 108, 44);
     return toTexture(c);
   });
 }
@@ -730,7 +574,7 @@ export function plateTexture(text, bg, fg) {
 // 東平里民活動中心外牆（街景）：灰白色小方塊磁磚，每格 4 m 寬 × 一層樓高一扇深咖啡色窗
 export function centerFacadeTexture(floorH) {
   return cached(`center:${floorH}`, () => {
-    const px = 48;
+    const px = 100;
     const { c, ctx } = makeCanvas(BAY_W * px, floorH * px);
     const y = m => c.height - m * px;
     ctx.fillStyle = '#d9dcdc';
@@ -742,7 +586,7 @@ export function centerFacadeTexture(floorH) {
     // 樓板線（灰色水泥帶）
     ctx.fillStyle = '#a9adad';
     ctx.fillRect(0, 0, c.width, 0.25 * px);
-    drawWindow(ctx, 0.7 * px, y(2.7), 2.6 * px, 1.8 * px, px, 21);
+    drawWindow(ctx, 0.7 * px, y(2.7), 2.6 * px, 1.8 * px);
     return toTexture(c);
   });
 }
@@ -762,6 +606,26 @@ export function verticalPlateTexture(text) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     [...text].forEach((ch, i) => ctx.fillText(ch, 32, 46 + i * 52));
+    return toTexture(c, false);
+  });
+}
+
+// 共讀站門口的橫幅（照片：藍天、稻草人、桐花，中間寫「幸福閱讀站」）
+export function readingSignTexture() {
+  return cached('readsign', () => {
+    const { c, ctx } = makeCanvas(1024, 256);
+    const img = image('readsign');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 1024, 256);
+    if (img) ctx.drawImage(img, 0, 0, 1024, 256);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7a3b1e';
+    ctx.font = '600 30px "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+    ctx.fillText('新竹縣太平國民小學', 560, 74);
+    ctx.fillStyle = '#1f2937';
+    ctx.font = '800 92px "HanziPen TC", "Hannotate TC", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+    ctx.fillText('幸福閱讀站', 560, 140);
     return toTexture(c, false);
   });
 }

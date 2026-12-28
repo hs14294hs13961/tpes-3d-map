@@ -40,7 +40,7 @@ export function createWalk({ scene, camera, controls, collision, joystick, onLev
     const look = new THREE.Vector3(pos.x, pos.y + EYE, pos.z);
     const back = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
     controls.target.copy(look);
-    camera.position.copy(look).addScaledVector(back, 4.4).add(new THREE.Vector3(0, 1.7, 0));
+    camera.position.copy(look).addScaledVector(back, 4.4).add(new THREE.Vector3(0, 1.05, 0));
     // 先關掉慣性再更新一次，清掉之前拖曳留下的旋轉速度，避免瞬移後鏡頭亂甩
     const damping = controls.enableDamping;
     controls.enableDamping = false;
@@ -81,6 +81,17 @@ export function createWalk({ scene, camera, controls, collision, joystick, onLev
     syncChar();
     placeCamera();
     updateLevel(true);
+  }
+
+  // 換到另一個世界（例如走進共讀站）：場景、碰撞、站的位置一起換
+  function setWorld(next, p, toward) {
+    const shown = !!char.root.parent;
+    if (shown) scene.remove(char.root);
+    ({ scene, collision } = next);
+    if (shown) scene.add(char.root);
+    keys.clear();
+    cancel();
+    teleport(p, toward);
   }
 
   function setKind(next) {
@@ -241,6 +252,13 @@ export function createWalk({ scene, camera, controls, collision, joystick, onLev
     cancel,
     teleport,
     placeCamera,
+    setWorld,
+    hold(obj) {
+      char.hold(obj);
+    },
+    get root() {
+      return char.root;
+    },
     setSpeedMul(fn) {
       speedMul = fn || (() => 1);
     },

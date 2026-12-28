@@ -4,12 +4,13 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/CSS2DRenderer.js';
 import { makeGroundPlane, makeReferencePlane, makeRoad, makeTrack, makeCourt } from './ground.js';
-import { wingLayout, stairLayout, roomFace, insideItem, toWorld, rcx, rcz, rw, rd } from './layout.js';
+import { wingLayout, stairLayout, roomFace, insideItem, toWorld, toLocal, bodyPieces, doorU, DOOR_W, rcx, rcz, rw, rd } from './layout.js';
 import { setPhotoLoader, mat, texMat, box, metricUV, gableRoof, mergeStatic } from './parts.js';
+import { tileMat, photoPlaneMat } from './assets.js';
+import { buildTree } from './trees.js';
 import { buildOutdoor } from './outdoor.js';
 import {
-  BAY_W, SIGN_W, SIGN_H, graniteTexture, floorTileTexture, facadeTexture, roomFacadeTexture, gableTexture,
-  solarTexture, signTexture, brickTexture, stoneTexture, plasterTexture,
+  BAY_W, SIGN_W, SIGN_H, facadeTexture, gableTexture, solarTexture, signTexture, readingSignTexture,
 } from './textures.js';
 
 export const ROOM_COLORS = {
@@ -102,32 +103,38 @@ export function buildCampus(data, { loader, onLabelClick }) {
   // ---------- 教學大樓（照片：灰色洗石子外牆、白色浪板山牆、卡其綠屋頂） ----------
   const fh = s.floorHeight;
   const base = s.buildingBase;
-  const granite = texMat(graniteTexture());
-  const tile = texMat(floorTileTexture());
-  const ceiling = mat(0xf3f1ea);
+  const granite = tileMat('granite', 1.5);
+  const tile = tileMat('terrazzo', 1.2);
+  const cream = mat(0xf3ecdc);
+  const ceiling = mat(0xf6f3ea, { emissive: 0x6b6a64 }); // 天花板朝下照不到光，補一點亮度
   const capMat = mat(0xc9c9c3);
-  const yellow = mat(0xf2c230);
-  const roofMat = mat(0xa9b391, { side: THREE.DoubleSide });
+  const yellow = mat(0xf0c33a);
+  const lamp = mat(0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.55 });
+  const roofMat = tileMat('roof', 3, { color: 0xdde3c4, side: THREE.DoubleSide });
   const facade = kind => texMat(facadeTexture(kind, fh));
+  // 方塊：貼圖照公尺數重複
+  const mbox = (w, h, d, m, x, y, z) => {
+    const b = new THREE.Mesh(metricUV(new THREE.BoxGeometry(w, h, d), w, h, d, 1, 1), m);
+    b.position.set(x, y, z);
+    b.castShadow = b.receiveShadow = true;
+    return b;
+  };
 
   for (const w of data.buildings || []) {
     const g = itemGroup('buildings', w);
     const { body, corr, side, alongX, columns, spans } = wingLayout(w, data.buildings);
     const ridgeX = w.ridge !== 'z';
+    const flatRoof = w.ridge === 'flat';
 
     // 一樓地坪（走廊頂面是磨石子地磚）
-    const plinth = new THREE.Mesh(
-      metricUV(new THREE.BoxGeometry(w.w, base, w.d), w.w, base, w.d, 1, 1),
-      [granite, granite, tile, granite, granite, granite]
-    );
-    plinth.position.y = base / 2;
-    plinth.receiveShadow = true;
+    const plinth = mbox(w.w, base, w.d, [granite, granite, tile, granite, granite, granite], 0, base / 2, 0);
     g.add(plinth);
     reg(plinth, 'always');
 
     // 外牆每一面的樣式：朝走廊＝米白＋洗石子牆腳；山牆那兩端＝整面洗石子沒有窗；其他＝洗石子＋窗
     const corrFace = { east: 0, west: 1, south: 4, north: 5 }[side];
-    const endFaces = ridgeX ? [0, 1] : [4, 5];
+    const endFaces = flatRoof ? [] : ridgeX ? [0, 1] : [4, 5];
+    const pieces = bodyPieces(w, body, alongX, data.stairs);
     for (let f = 1; f <= w.floors; f++) {
       const y0 = base + (f - 1) * fh;
       const faceMats = [0, 1, 2, 3, 4, 5].map(i => {
@@ -136,54 +143,57 @@ export function buildCampus(data, { loader, onLabelClick }) {
         if (endFaces.includes(i)) return facade('end');
         return facade('ext');
       });
-      const shell = new THREE.Mesh(
-        metricUV(new THREE.BoxGeometry(rw(body), fh, rd(body)), rw(body), fh, rd(body), BAY_W, fh),
-        faceMats
-      );
-      shell.position.set(rcx(body), y0 + fh / 2, rcz(body));
-      shell.castShadow = shell.receiveShadow = true;
+      const shell = new THREE.Group();
+      for (const pc of pieces) {
+        const m = new THREE.Mesh(metricUV(new THREE.BoxGeometry(rw(pc), fh, rd(pc)), rw(pc), fh, rd(pc), BAY_W, fh), faceMats);
+        m.position.set(rcx(pc), y0 + fh / 2, rcz(pc));
+        m.castShadow = m.receiveShadow = true;
+        shell.add(m);
+      }
       g.add(shell);
       reg(shell, 'shell', f);
 
       if (!corr) continue;
       const parts = new THREE.Group();
+      const top = new THREE.Group(); // 走廊天花板、樑、燈：剖面時要拿掉
       if (f > 1) {
         // 二樓樓板：上面磨石子、下面是一樓走廊的天花板
-        const slab = new THREE.Mesh(
-          metricUV(new THREE.BoxGeometry(rw(corr), 0.25, rd(corr)), rw(corr), 0.25, rd(corr), 1, 1),
-          [granite, granite, tile, ceiling, granite, granite]
-        );
-        slab.position.set(rcx(corr), y0 - 0.125, rcz(corr));
-        slab.receiveShadow = true;
-        parts.add(slab);
+        parts.add(mbox(rw(corr), 0.25, rd(corr), [granite, granite, tile, ceiling, granite, granite], rcx(corr), y0 - 0.125, rcz(corr)));
       }
-      // 走廊外緣的柱子：整根花崗石，朝走廊的兩個角貼黃色護角
+      if (f === w.floors) top.add(mbox(rw(corr), 0.12, rd(corr), ceiling, rcx(corr), y0 + fh - 0.06, rcz(corr)));
+      // 走廊外緣的柱子：整根洗石子，朝走廊的兩個角貼黃色護角；柱頂有橫樑
       const inward = { south: { x: 0, z: -1 }, north: { x: 0, z: 1 }, west: { x: 1, z: 0 }, east: { x: -1, z: 0 } }[side];
+      const cw = alongX ? rd(corr) : rw(corr);
       for (const { x: px, z: pz } of columns) {
-        const col = new THREE.Mesh(metricUV(new THREE.BoxGeometry(0.55, fh, 0.55), 0.55, fh, 0.55, 1, 1), granite);
-        col.position.set(px, y0 + fh / 2, pz);
-        col.castShadow = true;
-        parts.add(col);
+        parts.add(mbox(0.5, fh, 0.5, granite, px, y0 + fh / 2, pz));
         for (const t of [-1, 1]) {
-          const gx = px + (alongX ? t * 0.29 : inward.x * 0.29);
-          const gz = pz + (alongX ? inward.z * 0.29 : t * 0.29);
-          parts.add(box(0.07, 1.6, 0.07, yellow, gx, y0 + 0.3 + 0.8, gz));
+          const gx = px + (alongX ? t * 0.255 : inward.x * 0.255);
+          const gz = pz + (alongX ? inward.z * 0.255 : t * 0.255);
+          parts.add(box(0.05, 1.25, 0.05, yellow, gx, y0 + 0.45 + 0.625, gz));
         }
+        const bx = px + inward.x * (cw / 2 - 0.3);
+        const bz = pz + inward.z * (cw / 2 - 0.3);
+        top.add(box(alongX ? 0.32 : cw - 0.1, 0.34, alongX ? cw - 0.1 : 0.32, ceiling, bx, y0 + fh - 0.42, bz));
+      }
+      // 日光燈，沿走廊中線
+      const cl = alongX ? rw(corr) : rd(corr);
+      for (let t = 2; t < cl - 1; t += 4) {
+        const lx = alongX ? corr.x0 + t : rcx(corr);
+        const lz = alongX ? rcz(corr) : corr.z0 + t;
+        top.add(box(alongX ? 1.2 : 0.1, 0.06, alongX ? 0.1 : 1.2, lamp, lx, y0 + fh - 0.62, lz));
       }
       if (f > 1) {
         // 二樓走廊外側：灰色實心矮牆＋壓頂
         const parapet = (cx, cz, sw, sd) => {
-          const m = new THREE.Mesh(metricUV(new THREE.BoxGeometry(sw, 1.0, sd), sw, 1.0, sd, 1, 1), granite);
-          m.position.set(cx, y0 + 0.5, cz);
-          m.castShadow = true;
-          parts.add(m);
+          parts.add(mbox(sw, 1.0, sd, granite, cx, y0 + 0.5, cz));
           parts.add(box(sw + (sw > sd ? 0 : 0.1), 0.06, sd + (sd > sw ? 0 : 0.1), capMat, cx, y0 + 1.03, cz));
         };
         for (const { a, b } of spans) {
           parapet((a.x + b.x) / 2, (a.z + b.z) / 2, Math.max(0.25, Math.abs(b.x - a.x)), Math.max(0.25, Math.abs(b.z - a.z)));
         }
-        // 走廊盡頭朝戶外的那一端也有矮牆（接到其他棟的那一端不擋）
+        // 走廊盡頭朝戶外的那一端也有矮牆（接到其他棟、接樓梯間的那一端不擋）
         for (const end of [-1, 1]) {
+          if (end > 0 && w.corridor.trimEnd) continue;
           const ex = alongX ? (end < 0 ? corr.x0 : corr.x1) : rcx(corr);
           const ez = alongX ? rcz(corr) : end < 0 ? corr.z0 : corr.z1;
           const out = toWorld(w, ex + (alongX ? end * 0.6 : 0), ez + (alongX ? 0 : end * 0.6));
@@ -192,25 +202,40 @@ export function buildCampus(data, { loader, onLabelClick }) {
           else parapet(ex, ez - end * 0.125, rw(corr), 0.25);
         }
       }
-      g.add(parts);
+      // 走廊外緣上方的樑（二樓地板高度的那一條灰帶）
+      for (const { a, b } of spans) {
+        const sw = Math.max(0.3, Math.abs(b.x - a.x));
+        const sd = Math.max(0.3, Math.abs(b.z - a.z));
+        top.add(mbox(sw, 0.45, sd, granite, (a.x + b.x) / 2, y0 + fh - 0.225, (a.z + b.z) / 2));
+      }
+      g.add(parts, top);
       reg(parts, 'slab', f);
+      reg(top, 'ceiling', f);
     }
 
-    // 雙斜屋頂（含走廊上方），兩端山牆是白色浪板＋拱形窗
+    // 屋頂。roof：屋頂實際蓋到哪裡（兩棟相接時互相插進去，就會自然形成屋頂的交接溝）
     const eave = base + w.floors * fh;
-    const rw0 = w.w + 1.0;
-    const rd0 = w.d + 1.0;
-    const span = ridgeX ? rd0 : rw0;
-    const rise = span * 0.18;
-    const roof = gableRoof(rw0, rd0, rise, !ridgeX, [texMat(gableTexture(span, rise)), roofMat]);
-    roof.position.y = eave;
-    g.add(roof);
-    reg(roof, 'roof');
-    const solar = solarArrays(rw0, rd0, rise, !ridgeX, eave, w.solar);
-    g.add(solar);
-    reg(solar, 'roof');
-    const lbl = label(g, w.name, 'bldg', eave + rise + 1, { collection: 'buildings', id: w.id }, 50);
-    reg(lbl, 'roof');
+    if (flatRoof) {
+      const slab = new THREE.Group();
+      slab.add(mbox(w.w + 0.3, 0.3, w.d + 0.3, [granite, granite, tileMat('concrete', 3), granite, granite, granite], 0, eave + 0.15, 0));
+      g.add(slab);
+      reg(slab, 'roof');
+    } else {
+      const c = toLocal(w, w.roof?.x0 ?? w.x - w.w / 2 - 0.5, w.roof?.z0 ?? w.z - w.d / 2 - 0.5);
+      const e = toLocal(w, w.roof?.x1 ?? w.x + w.w / 2 + 0.5, w.roof?.z1 ?? w.z + w.d / 2 + 0.5);
+      const rw0 = e.lx - c.lx;
+      const rd0 = e.lz - c.lz;
+      const span = ridgeX ? rd0 : rw0;
+      const rise = span * 0.19;
+      const roof = gableRoof(rw0, rd0, rise, !ridgeX, [texMat(gableTexture(span, rise)), roofMat]);
+      roof.position.set((c.lx + e.lx) / 2, eave, (c.lz + e.lz) / 2);
+      g.add(roof);
+      reg(roof, 'roof');
+      const solar = solarArrays(w.w + 1, w.d + 1, rise, !ridgeX, eave, w.solar);
+      g.add(solar);
+      reg(solar, 'roof');
+      if (!w.noLabel) reg(label(g, w.name, 'bldg', eave + rise + 1, { collection: 'buildings', id: w.id }, 50), 'roof');
+    }
   }
 
   // ---------- 教室 ----------
@@ -225,41 +250,92 @@ export function buildCampus(data, { loader, onLabelClick }) {
     // 朝走廊的門窗與班牌（在建物群組裡，樓層剖面時也看得到）
     const face = roomFace(r, data.buildings);
     if (face) {
-      const fg = buildRoomFacade(r, face, y0, fh);
+      const fg = buildRoomFacade(r, face, y0, fh, { granite, cream, yellow, mbox });
       fg.userData.ref = { collection: 'rooms', id: r.id };
       groups.get(`buildings:${face.wing.id}`).add(fg);
       reg(fg, 'facade', r.floor);
+    } else {
+      // 不在大樓本體裡的空間（司令台後面的體育器材室）：平時看得到的是水泥牆和門
+      const og = new THREE.Group();
+      og.position.copy(g.position);
+      og.userData.ref = { collection: 'rooms', id: r.id };
+      og.add(mbox(r.w, fh, r.d, [cream, cream, tileMat('concrete', 3), cream, cream, cream], 0, base + fh / 2, 0));
+      og.add(mbox(r.w + 0.04, 1.0, r.d + 0.04, granite, 0, base + 0.5, 0));
+      root.add(og);
+      reg(og, 'solid', r.floor);
     }
   }
 
   // ---------- 折返式樓梯（形狀與碰撞共用 stairLayout） ----------
-  const stepMat = mat(0xd6d3cb);
-  const noseMat = mat(0xfacc15);
-  const railMat = mat(0x94a3b8, { transparent: true, opacity: 0.55 });
+  const stepMat = tile;
+  const noseMat = mat(0x8d8f8c);
+  const steel = mat(0xc4c9cd);
+  const RAINBOW = [0xd9534a, 0xe58a3a, 0xe8c547, 0x6fb562, 0x4a9ec4, 0x7a6bb5]; // 照片：西側樓梯的立面貼了彩色標語
   for (const st of data.stairs || []) {
     const g = itemGroup('stairs', st);
     const L = stairLayout(st, s);
+    const P3 = (u, v, y) => { const l = L.toLocal(u, v); return new THREE.Vector3(l.lx, y, l.lz); };
     // (u,v) 範圍的方塊，從 y0 到 y1
     const uvBox = (u0, u1, v0, v1, y0, y1, m) => {
       const a = L.toLocal(u0, v0);
       const b = L.toLocal(u1, v1);
-      return box(Math.abs(b.lx - a.lx), y1 - y0, Math.abs(b.lz - a.lz), m, (a.lx + b.lx) / 2, (y0 + y1) / 2, (a.lz + b.lz) / 2);
+      return mbox(Math.abs(b.lx - a.lx), y1 - y0, Math.abs(b.lz - a.lz), m, (a.lx + b.lx) / 2, (y0 + y1) / 2, (a.lz + b.lz) / 2);
     };
+    const bar = (a, b, r) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, a.distanceTo(b), 6), steel);
+      m.position.copy(a).add(b).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      return m;
+    };
+    const steps = new THREE.Group();
     const half = L.W / 2;
     const dv = L.run / L.steps;
     const rise = L.fh / 2 / L.steps;
     for (let i = 0; i < L.steps; i++) {
-      const m = i % 4 === 3 ? noseMat : stepMat;
-      // 第一段：開口邊往內、越走越高
-      g.add(uvBox(0, half - 0.05, i * dv, (i + 1) * dv, 0, L.base + (i + 1) * rise, m));
-      // 第二段：從平台往開口邊、越走越高
-      g.add(uvBox(half + 0.05, L.W, i * dv, (i + 1) * dv, 0, L.base + L.fh - i * rise, m));
+      const y1 = L.base + (i + 1) * rise;
+      const y2 = L.base + L.fh - i * rise;
+      steps.add(uvBox(0.1, half - 0.08, i * dv, (i + 1) * dv, 0, y1, stepMat));
+      steps.add(uvBox(0.1, half - 0.08, i * dv - 0.01, i * dv + 0.05, y1 - 0.02, y1 + 0.012, noseMat)); // 止滑條
+      // 第二段下面留空（樓梯底下看得到斜板），只做 0.35 m 厚
+      steps.add(uvBox(half + 0.08, L.W - 0.1, i * dv, (i + 1) * dv, Math.max(L.base, y2 - 0.42), y2, stepMat));
+      steps.add(uvBox(half + 0.08, L.W - 0.1, (i + 1) * dv - 0.05, (i + 1) * dv + 0.01, y2 - 0.02, y2 + 0.012, noseMat));
+      if (st.id === 'stair-west') steps.add(uvBox(0.25, half - 0.2, i * dv - 0.012, i * dv, y1 - rise + 0.03, y1 - 0.03, mat(RAINBOW[i % RAINBOW.length])));
+      // 欄杆直桿
+      if (i % 2 === 0) {
+        steps.add(bar(P3(half - 0.12, (i + 0.5) * dv, y1), P3(half - 0.12, (i + 0.5) * dv, y1 + 0.92), 0.018));
+        steps.add(bar(P3(half + 0.12, (i + 0.5) * dv, y2), P3(half + 0.12, (i + 0.5) * dv, y2 + 0.92), 0.018));
+      }
     }
-    g.add(uvBox(0, L.W, L.run, L.L, 0, L.base + L.fh / 2, stepMat)); // 中間平台
-    g.add(uvBox(half - 0.05, half + 0.05, 0, L.run, 0, L.base + L.fh + 1, railMat)); // 兩段之間的欄杆
-    g.add(uvBox(0, half, -0.05, 0.05, L.base + L.fh, L.base + L.fh + 1, railMat)); // 二樓開口邊的欄杆
-    label(g, st.name, 'stair', L.base + L.fh + 1.6, { collection: 'stairs', id: st.id }, 75);
-    reg(g, 'stair');
+    const mid = L.base + L.fh / 2;
+    steps.add(uvBox(0.1, L.W - 0.1, L.run, L.L - 0.1, mid - 0.25, mid, stepMat)); // 中間平台
+    for (const [u, ya, yb] of [[half - 0.12, L.base + rise, mid], [half + 0.12, L.base + L.fh, mid + rise]]) {
+      for (const h of [0.92, 0.5]) steps.add(bar(P3(u, 0.1, ya + h), P3(u, L.run - 0.05, yb + h), h > 0.9 ? 0.03 : 0.018));
+    }
+    for (let k = 0; k <= 4; k++) { // 二樓開口邊（第一段上方）的欄杆
+      const u = 0.12 + (k * (half - 0.2)) / 4;
+      steps.add(bar(P3(u, 0.02, L.base + L.fh), P3(u, 0.02, L.base + L.fh + 1), 0.018));
+    }
+    steps.add(bar(P3(0.1, 0.02, L.base + L.fh + 1), P3(half, 0.02, L.base + L.fh + 1), 0.03));
+    g.add(steps);
+    reg(steps, 'always');
+    // 樓梯間的三面牆，分樓層（剖面時二樓的要藏起來）
+    for (let f = 1; f <= 2; f++) {
+      const y0 = f === 1 ? 0 : L.base + L.fh;
+      const y1 = L.base + f * L.fh;
+      const walls = new THREE.Group();
+      const fy = L.base + (f - 1) * L.fh;
+      for (const [u0, u1, v0, v1] of [[0, 0.1, 0, L.L], [L.W - 0.1, L.W, 0, L.L], [0, L.W, L.L - 0.1, L.L]]) {
+        walls.add(uvBox(u0, u1, v0, v1, y0, y1, cream));
+        const o = 0.02; // 牆腳 1 m 洗石子
+        walls.add(uvBox(u0 - (v1 - v0 > 0.2 ? o : 0), u1 + (v1 - v0 > 0.2 ? o : 0), v0 - (v1 - v0 > 0.2 ? 0 : o), v1 + 0.01, f === 1 ? 0 : fy, fy + 1, granite));
+      }
+      g.add(walls);
+      reg(walls, 'slab', f);
+    }
+    const lid = uvBox(-0.15, L.W + 0.15, 0, L.L + 0.3, L.base + 2 * L.fh, L.base + 2 * L.fh + 0.2, capMat);
+    g.add(lid);
+    reg(lid, 'roof');
+    reg(label(g, st.name, 'stair', L.base + L.fh + 1.6, { collection: 'stairs', id: st.id }, 75), 'stair');
   }
 
   // ---------- 戶外設施 ----------
@@ -273,19 +349,9 @@ export function buildCampus(data, { loader, onLabelClick }) {
   }
 
   // ---------- 樹 ----------
-  const trunkMat = mat(0x6b4f35);
-  const leafMats = [mat(0x3f7d3a), mat(0x4a8a3f), mat(0x35703a)];
   (data.trees || []).forEach((t, i) => {
     const g = itemGroup('trees', t, i);
-    const trunkH = Math.max(2, t.r * 0.7);
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, trunkH, 6), trunkMat);
-    trunk.position.y = trunkH / 2;
-    trunk.castShadow = true;
-    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(t.r * 0.8, 0), leafMats[i % 3]);
-    crown.position.y = trunkH + t.r * 0.5;
-    crown.scale.y = 0.75;
-    crown.castShadow = true;
-    g.add(trunk, crown);
+    buildTree(g, t, i);
     reg(g, 'always');
   });
 
@@ -294,11 +360,20 @@ export function buildCampus(data, { loader, onLabelClick }) {
     const g = itemGroup('safety', sf);
     const y0 = sf.floor > 1 ? base + (sf.floor - 1) * fh : 0;
     const color = SAFETY_COLORS[sf.type] ?? 0xdc2626;
+    const pin = new THREE.Group(); // 鳥瞰時才看得到的大圖釘
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.6, 6), mat(0x475569));
     pole.position.y = y0 + 0.8;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), mat(color));
     head.position.y = y0 + 1.8;
-    g.add(pole, head);
+    pin.add(pole, head);
+    pin.position.copy(g.position);
+    pin.userData.ref = { collection: 'safety', id: sf.id };
+    root.add(pin); // 不放進 g：g 裡的零件會合併成一塊，就不能分開顯示了
+    reg(pin, 'pin', sf.floor || 1);
+    const prop = new THREE.Group(); // 走近看的實物
+    prop.position.y = y0;
+    buildSafetyProp(prop, sf.type, color);
+    g.add(prop);
     const icon = SAFETY_ICONS[sf.type] || '⚠️';
     const text = ICON_ONLY.has(sf.type) ? icon : `${icon} ${sf.name}`;
     label(g, text, 'safety', y0 + 3, { collection: 'safety', id: sf.id }, sf.type === 'assembly' ? 90 : ICON_ONLY.has(sf.type) ? 30 : 45);
@@ -311,26 +386,132 @@ export function buildCampus(data, { loader, onLabelClick }) {
   return { root, registry, groups };
 }
 
-// 教室朝走廊的牆面（門、窗）＋門邊伸出來的班牌。座標是建物局部座標
-function buildRoomFacade(r, face, y0, fh) {
+// 防災設備的實物大小：滅火器、消防栓箱、AED 箱，其餘是小立牌
+function buildSafetyProp(g, type, color) {
+  const cyl = (r0, r1, h, m, x, y, z = 0) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, 16), m);
+    c.position.set(x, y, z);
+    c.castShadow = true;
+    g.add(c);
+    return c;
+  };
+  const block = (w, h, d, m, x, y, z = 0) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    b.position.set(x, y, z);
+    b.castShadow = true;
+    g.add(b);
+  };
+  const red = mat(0xc4161c);
+  const dark = mat(0x23272b);
+  if (type === 'extinguisher') {
+    for (const x of [-0.13, 0.13]) {
+      cyl(0.085, 0.085, 0.4, red, x, 0.24);
+      cyl(0.03, 0.085, 0.07, red, x, 0.475);
+      cyl(0.02, 0.02, 0.06, dark, x, 0.53);
+      block(0.03, 0.025, 0.16, dark, x, 0.57, 0.02);
+      cyl(0.012, 0.012, 0.3, dark, x + 0.1, 0.36, 0.03);
+      block(0.1, 0.14, 0.01, mat(0xf4f1ea), x, 0.27, 0.085);
+    }
+    block(0.56, 0.05, 0.28, mat(0xb9bec4), 0, 0.025);
+  } else if (type === 'hydrant') {
+    block(0.75, 1.15, 0.24, red, 0, 0.75);
+    block(0.6, 0.5, 0.01, mat(0xd9b3b3), 0, 0.95, 0.125);
+    block(0.06, 0.06, 0.03, mat(0xe8e8e8), 0.28, 0.6, 0.13);
+  } else if (type === 'aed') {
+    block(0.45, 0.45, 0.2, mat(0xf4f6f8), 0, 1.15);
+    block(0.36, 0.3, 0.01, mat(0xe11d48), 0, 1.13, 0.105);
+    block(0.42, 0.9, 0.16, mat(0xd7dbe0), 0, 0.46);
+  } else {
+    cyl(0.025, 0.025, 1.3, mat(0x9aa3ab), 0, 0.65);
+    cyl(0.2, 0.22, 0.05, dark, 0, 0.025);
+    block(0.5, 0.34, 0.03, mat(color), 0, 1.35);
+  }
+}
+
+// 教室朝走廊的牆面。照片：每 3 公尺多一根外凸的柱子（上米白、下洗石子、黃色護角），
+// 柱子之間是洗石子窗台＋兩段式鋁窗，其中一格是門；門邊伸出班牌。座標是建物局部座標
+function buildRoomFacade(r, face, y0, fh, { granite, cream, yellow, mbox }) {
   const g = new THREE.Group();
   const { len, origin, dirU, normal } = face;
+  const alongX = Math.abs(dirU.x) > 0.5;
   const at = (u, n) => ({ x: origin.x + dirU.x * u + normal.x * n, z: origin.z + dirU.z * u + normal.z * n });
-  const seed = [...r.id].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 97;
-  const panel = new THREE.Mesh(
-    new THREE.PlaneGeometry(len, fh),
-    texMat(roomFacadeTexture(len, fh, r.category === 'wc' ? 'wc' : 'room', seed))
-  );
-  const mid = at(len / 2, 0.03);
-  panel.position.set(mid.x, y0 + fh / 2, mid.z);
-  panel.rotation.y = Math.atan2(normal.x, normal.z);
-  panel.receiveShadow = true;
-  g.add(panel);
+  // 貼著牆的方塊：u0～u1、離牆 0～n
+  const slab = (u0, u1, y, h, n, m) => {
+    const c = at((u0 + u1) / 2, n / 2);
+    g.add(mbox(alongX ? u1 - u0 : n, h, alongX ? n : u1 - u0, m, c.x, y0 + y + h / 2, c.z));
+  };
+  const pane = (u, y, w, h, n, m) => {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+    const c = at(u, n);
+    p.position.set(c.x, y0 + y + h / 2, c.z);
+    p.rotation.y = Math.atan2(normal.x, normal.z);
+    p.receiveShadow = true;
+    g.add(p);
+  };
+  const SILL = 1.0;
+  const WH = 1.95;
+  const COL = 0.42;
+  const wc = r.category === 'wc';
+  const winMat = photoPlaneMat('window.jpg');
+  const doorMat = photoPlaneMat('door.jpg');
+  slab(0, len, SILL, fh - SILL, 0.04, cream);
+  slab(0, len, 0, SILL, 0.05, granite);
+
+  // 門的位置固定（和「帶我去」的終點一致），其餘照 3 公尺左右一格平均分
+  const du = doorU(r, len);
+  const isReading = r.interior === 'reading';
+  const doorHalf = isReading ? 1.25 : DOOR_W / 2;
+  const cols = [];
+  const zones = [[COL / 2, du - doorHalf - 0.1], [du + doorHalf + 0.1, len - COL / 2]];
+  cols.push(0, len);
+  for (const [a, b] of zones) {
+    const span = b - a;
+    if (span < 0.9) continue;
+    const n = Math.max(1, Math.round(span / 3.1));
+    for (let i = 0; i < n; i++) {
+      const z0 = a + (span * i) / n;
+      const z1 = a + (span * (i + 1)) / n;
+      if (i) cols.push(z0);
+      const w = z1 - z0 - COL - 0.1;
+      if (wc) { pane((z0 + z1) / 2, 2.15, Math.min(w, 2), 0.7, 0.06, winMat); continue; }
+      pane((z0 + z1) / 2, SILL, w, WH, 0.06, winMat);
+      slab(z0 + COL / 2, z1 - COL / 2, SILL - 0.04, 0.07, 0.2, granite); // 窗台
+      slab(z0 + COL / 2, z1 - COL / 2, 0, SILL - 0.04, 0.16, granite);
+      slab(z0 + COL / 2, z1 - COL / 2, SILL + WH, 0.1, 0.14, cream); // 窗楣
+    }
+  }
+  if (isReading) {
+    // 共讀站門口：兩扇玻璃門，上面是「幸福閱讀站」橫幅
+    const frame = mat(0x2a2320);
+    slab(du - 1.25, du + 1.25, 0, 2.95, 0.1, frame);
+    pane(du, 0.06, 2.34, 2.05, 0.115, photoPlaneMat('mural.jpg'));
+    pane(du, 2.16, 2.34, 0.74, 0.115, texMat(readingSignTexture()));
+    slab(du - 0.03, du + 0.03, 0, 2.12, 0.14, frame);
+  } else if (wc) {
+    slab(du - DOOR_W / 2, du + DOOR_W / 2, 0, 2.3, 0.06, mat(0x565b60));
+    slab(du - DOOR_W / 2 - 0.08, du + DOOR_W / 2 + 0.08, 2.3, 0.1, 0.12, granite);
+  } else {
+    pane(du, 0, DOOR_W, 2.6, 0.08, doorMat);
+    slab(du - DOOR_W / 2 - 0.05, du + DOOR_W / 2 + 0.05, 2.6, 0.12, 0.13, cream);
+    slab(du - DOOR_W / 2, du + DOOR_W / 2, 0, 0.05, 0.14, granite);
+  }
+  for (const u of cols) {
+    const a = Math.max(0, u - COL / 2);
+    const b = Math.min(len, u + COL / 2);
+    slab(a, b, SILL, fh - SILL, 0.3, cream);
+    slab(a, b, 0, SILL, 0.31, granite);
+    for (const e of [a, b]) {
+      if (e < 0.05 || e > len - 0.05) continue;
+      const c = at(e, 0.31);
+      g.add(box(0.05, 1.25, 0.05, yellow, c.x, y0 + 0.45 + 0.625, c.z));
+    }
+  }
 
   if (r.sign) {
-    // 班牌在門的右邊（靠教室邊界），垂直牆面伸出 0.66 m，兩面都看得到
+    // 班牌在門邊（門往教室外側那一邊），垂直牆面伸出 0.66 m，兩面都看得到
     const sg = new THREE.Group();
-    const p = at(Math.max(0.2, len - 0.28), 0.02);
+    const su = THREE.MathUtils.clamp(r.doorSide === 'left' ? du - doorHalf - 0.3 : du + doorHalf + 0.3, 0.15, len - 0.15);
+    const p = at(su, 0.3);
     sg.position.set(p.x, y0 + 2.45, p.z);
     sg.rotation.y = Math.atan2(-normal.z, normal.x); // 局部 +x 指向走廊
     // 兩片背對背：從走廊兩個方向看，字都是正的
@@ -396,11 +577,11 @@ function solarArrays(w, d, rise, ridgeAlongZ, eave, cfg) {
 const wallCache = {};
 function wallMats() {
   if (!wallCache.stone) {
-    wallCache.stone = texMat(stoneTexture());
-    wallCache.plaster = texMat(plasterTexture());
-    wallCache.brick = texMat(brickTexture());
-    wallCache.post = mat(0xe4ded2);
-    wallCache.concrete = mat(0xb9b7b0);
+    wallCache.stone = tileMat('stone', 1.8);
+    wallCache.plaster = tileMat('plaster', 2.2);
+    wallCache.brick = tileMat('brick', 1.3);
+    wallCache.post = tileMat('plaster', 2.2, { color: 0xf0ebe0 });
+    wallCache.concrete = tileMat('concrete', 2.5);
     wallCache.cap = mat(0xd6d3cb);
   }
   return wallCache;
@@ -431,8 +612,8 @@ function buildWall(wall) {
     };
     if (wall.style === 'stone') {
       const low = Math.min(1.4, h * 0.47);
-      part(low, 0.45, m.stone, 0, 2, 1.4);
-      part(h - low, 0.25, m.plaster, low, 3.2, 1.6);
+      part(low, 0.45, m.stone, 0, 1, 1);
+      part(h - low, 0.25, m.plaster, low, 1, 1);
       posts(3.2, h - low + 0.15, low);
       part(0.06, 0.32, m.cap, h);
     } else if (wall.style === 'brick') {
@@ -440,7 +621,7 @@ function buildWall(wall) {
       part(0.06, 0.3, m.cap, h);
       posts(3.5, h + 0.15);
     } else {
-      part(h, 0.25, wall.style === 'concrete' ? m.concrete : mat(0xe7e5df), 0);
+      part(h, 0.25, wall.style === 'concrete' ? m.concrete : mat(0xe7e5df), 0, 1, 1);
     }
     g.add(seg);
   }

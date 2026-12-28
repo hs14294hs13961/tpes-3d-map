@@ -3,9 +3,11 @@
 import * as THREE from 'three';
 import { gateParts, railSegments, pingpongBarrier } from './layout.js';
 import { mat, texMat, photoMat, box, cyl, flat, metricUV, gableRoof, shadowAll } from './parts.js';
+import { tileMat, groundMat, cardMat, photoPlaneMat, placeModel } from './assets.js';
+import { plantRows } from './trees.js';
 import {
-  playgroundTexture, accessibleTexture, parkingTexture, paddyTexture, ribTexture, plaqueTexture,
-  clinicFrontTexture, netTexture, meshTexture, plateTexture, flagTexture, brickTexture,
+  playgroundTexture, accessibleTexture, parkingTexture, ribTexture, plaqueTexture,
+  clinicFrontTexture, netTexture, meshTexture, plateTexture, flagTexture,
   centerFacadeTexture, verticalPlateTexture, BAY_W,
 } from './textures.js';
 
@@ -35,40 +37,21 @@ function flagPole(x, y, z) {
   return g;
 }
 
+const CAR_YAW = 0; // 車子模型轉到車頭朝 +x
+
 // 依 kind 畫戶外設施，回傳物件高度（給標籤定位）
 export function buildOutdoor(g, o) {
   const w = o.w ?? 2;
   const d = o.d ?? 2;
   switch (o.kind) {
-    case 'stage': {
-      // 照片：底座學生彩繪、背牆繪本草原壁畫、頂棚葉子圖案（都貼在朝操場的 -x 面）
-      const h = o.h ?? 5;
-      const white = mat(0xf1efe8);
-      const baseMat = photoMat('stage-base.jpg');
-      g.add(new THREE.Mesh(new THREE.BoxGeometry(w, 1.0, d), [white, baseMat, white, white, baseMat, baseMat]).translateY(0.5));
-      const wallH = 3.4;
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.3, wallH, d - 1), [white, photoMat('stage-mural.jpg'), white, white, white, white]);
-      wall.position.set(w / 2 - 0.6, 1 + wallH / 2, 0);
-      g.add(wall);
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        g.add(box(0.5, h - 1, 0.5, white, sx * (w / 2 - 0.6), 1 + (h - 1) / 2, sz * (d / 2 - 0.6)));
-      }
-      const leaf = photoMat('stage-canopy.jpg');
-      const green = mat(0x86c06c);
-      g.add(new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.5, d + 0.6), [leaf, leaf, green, green, leaf, leaf]).translateY(h + 0.25));
-      g.add(box(w + 0.8, 0.25, d + 0.8, mat(0xf8fafc), 0, h - 0.1, 0));
-      g.add(cyl(0.08, 0.1, 12, mat(0xd1d5db), 0, h + 6, 0, 8));
-      g.add(box(1.6, 1.0, 0.04, mat(0xdc2626), 0.85, h + 11.3, 0));
-      shadowAll(g);
-      return h + 1;
-    }
+    case 'stage': return buildStage(g, o, w, d);
     case 'turf':
-      g.add(flat(w, d, o.decor === 'playground' ? texMat(playgroundTexture(w, d)) : mat(0x4caf50), 0.04));
+      g.add(flat(w, d, groundMat('turf', 1.5, { map: playgroundTexture(w, d), macro: 0.4 }), 0.04));
       return 0.5;
-    case 'lawn': g.add(flat(w, d, mat(0x5f9440), 0.035)); return 0.5; // 照片：比較深的綠
+    case 'lawn': g.add(flat(w, d, groundMat('lawn', 3, { tint: 0xe2f0d8 }), 0.035)); return 0.5; // 照片：比較深的綠
     case 'paving': {
       if (o.marking === 'accessible') {
-        g.add(flat(w, d, texMat(accessibleTexture(w, d)), 0.03));
+        g.add(flat(w, d, groundMat('concrete', 3, { map: accessibleTexture(w, d) }), 0.03));
         // 不鏽鋼欄杆：沿建物牆（+x）一段、沿北側圍牆（-z）一段
         const steel = mat(0xc7ccd1);
         const red = mat(0xdc2626);
@@ -86,55 +69,37 @@ export function buildOutdoor(g, o) {
         };
         for (const r of railSegments(o)) rail(r.x0, r.z0, r.x1, r.z1);
       } else if (o.marking === 'parking') {
-        g.add(flat(w, d, texMat(parkingTexture(w, d)), 0.03));
+        g.add(flat(w, d, groundMat('asphalt', 3, { map: parkingTexture(w, d) }), 0.03));
       } else {
-        g.add(flat(w, d, mat(0xcfcac0), 0.025));
+        g.add(flat(w, d, groundMat('concrete', 3), 0.025));
       }
       return 0.5;
     }
     case 'paddy': {
-      g.add(flat(w, d, texMat(paddyTexture(w, d)), 0.02));
-      for (let i = 1; i < 4; i++) g.add(box(w, 0.15, 0.4, mat(0x7a6a4f), 0, 0.08, -d / 2 + (i * d) / 4));
+      // 馬路對面的大片稻田：底色就是稻子的綠，再插幾排立體的稻子
+      g.add(flat(w, d, groundMat('turf', 2.2, { tint: 0xdff08a, macro: 0.9 }), 0.25));
+      for (let i = 0; i < 4; i++) g.add(box(w, 0.32, 0.4, tileMat('soil', 2, { color: 0xd8e0b0 }), 0, 0.16, -d / 2 + (i * d) / 3));
+      g.add(plantRows('rice.webp', w - 0.6, d - 0.6, { height: 0.7, gap: 1.1, per: 2.4, tint: 0xf4ffd0 }));
       return 0.5;
     }
     case 'rice': {
-      // 校內小稻田：土埂圍起來，裡面是水和一叢叢稻子
-      const bank = mat(0x8a7454);
-      g.add(flat(w, d, mat(0x5d5a35), 0.03));
+      // 校內小稻田：土埂圍起來，裡面是一排排稻子
+      const bank = tileMat('soil', 2, { color: 0xe8dcc8 });
+      g.add(flat(w, d, groundMat('soil', 2), 0.03));
       for (const sz of [-1, 1]) g.add(box(w + 0.3, 0.2, 0.15, bank, 0, 0.1, sz * (d / 2 + 0.07)));
       for (const sx of [-1, 1]) g.add(box(0.15, 0.2, d, bank, sx * (w / 2 + 0.07), 0.1, 0));
-      const step = 0.3;
-      const nx = Math.floor((w - 0.2) / step);
-      const nz = Math.floor((d - 0.2) / step);
-      const geo = new THREE.ConeGeometry(0.09, 0.85, 4, 1, true).translate(0, 0.45, 0);
-      const tufts = new THREE.InstancedMesh(geo, mat(0x8cc63f, { side: THREE.DoubleSide }), nx * nz);
-      const m4 = new THREE.Matrix4();
-      let k = 0;
-      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-        const s = 0.85 + ((i * 7 + j * 13) % 5) * 0.06;
-        m4.makeScale(s, s, s).setPosition(-w / 2 + 0.1 + (i + 0.5) * step, 0, -d / 2 + 0.1 + (j + 0.5) * step);
-        tufts.setMatrixAt(k++, m4);
-      }
-      tufts.castShadow = true;
-      g.add(tufts);
+      g.add(plantRows('rice.webp', w - 0.2, d - 0.2, { height: 0.85, gap: 0.36, per: 1.5 }));
       return 1;
     }
     case 'farm': {
-      // 田：草綠底＋一行行深綠色矮植物（照片沒有黑色覆蓋布）；sand：夾雜幾塊沙土地
-      g.add(flat(w, d, mat(0x6d8f45), 0.03));
-      if (o.sand) {
-        const sand = mat(0xcdb98f);
-        for (const [fx, fz, rx, rz] of [[-0.25, 0.3, 0.18, 0.1], [0.2, -0.2, 0.14, 0.08], [0.3, 0.32, 0.12, 0.07]]) {
-          const patch = new THREE.Mesh(new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), sand);
-          patch.scale.set(rx * w, 1, rz * d);
-          patch.position.set(fx * w, 0.033, fz * d);
-          g.add(patch);
-        }
-      }
-      const rows = Math.max(2, Math.floor(d / 1.6));
+      // 田：土壤底、一行行矮植物；sand：夾雜幾塊沙土地
+      g.add(flat(w, d, groundMat(o.sand ? 'lawn' : 'soil', 2.5), 0.03));
+      const rows = Math.max(2, Math.floor(d / 1.3));
       for (let i = 0; i < rows; i++) {
-        g.add(box(w - 1, 0.25, 0.6, mat(i % 2 ? 0x3f7a35 : 0x4d8a3c), 0, 0.13, -d / 2 + 0.8 + i * 1.6));
+        const z = -d / 2 + 0.7 + i * ((d - 1.2) / Math.max(1, rows - 1));
+        g.add(box(w - 0.8, 0.12, 0.7, tileMat('soil', 1.5), 0, 0.06, z));
       }
+      g.add(plantRows('shrub.webp', w - 1, d - 0.9, { height: 0.42, gap: 0.62, per: 1.5, sway: 0.5 }));
       return 0.6;
     }
     case 'pingpong': {
@@ -150,27 +115,19 @@ export function buildOutdoor(g, o) {
       return 1;
     }
     case 'banana': {
-      // 香蕉樹：一根假莖＋向外垂的大葉子
-      g.add(cyl(0.11, 0.15, 1.8, mat(0x7c8c4a), 0, 0.9, 0, 6));
-      const leafMat = mat(0x5f9e3a, { side: THREE.DoubleSide });
-      for (let i = 0; i < 7; i++) {
-        // 外層轉方向、中層往下垂、葉片本身平放（沿 +x 伸出）
-        const turn = new THREE.Group();
-        turn.position.y = 1.65 + (i % 3) * 0.12;
-        turn.rotation.y = (i / 7) * Math.PI * 2;
-        const droop = new THREE.Group();
-        droop.rotation.z = -0.35 - (i % 2) * 0.3;
-        const leaf = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.38).translate(0.75, 0, 0).rotateX(-Math.PI / 2), leafMat);
-        leaf.castShadow = true;
-        droop.add(leaf);
-        turn.add(droop);
-        g.add(turn);
+      // 香蕉樹：整棵去背照片交叉擺三張
+      for (let i = 0; i < 3; i++) {
+        const p = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 3), cardMat('banana.webp'));
+        p.position.y = 1.5;
+        p.rotation.y = (i * Math.PI) / 3 + (o.x % 1) * 3;
+        p.castShadow = true;
+        g.add(p);
       }
-      return 2.4;
+      return 3;
     }
     case 'carport': {
       const h = o.h ?? 3;
-      const rust = mat(0x8b4a2b);
+      const rust = tileMat('rust', 2.4);
       const n = Math.max(2, Math.round(d / 5) + 1);
       for (let i = 0; i < n; i++) {
         const z = -d / 2 + 0.3 + (i * (d - 0.6)) / (n - 1);
@@ -178,17 +135,26 @@ export function buildOutdoor(g, o) {
         g.add(box(0.2, h - 0.6, 0.2, mat(0x9ca3af), -w / 2 + 0.5, (h - 0.6) / 2, z));
       }
       const roof = box(w, 0.12, d, rust, 0, h - 0.25, 0);
+      metricUV(roof.geometry, w, 0.12, d, 1, 1);
       roof.rotation.z = Math.atan2(0.6, w);
       g.add(roof);
-      g.add(flat(w, d, mat(0xbfbab0), 0.025));
+      g.add(flat(w, d, groundMat('concrete', 3), 0.025));
+      // 停著的車：車頭朝外（+x），顏色照照片
+      const colors = [0xffffff, 0x4b5057, 0xb5622c, 0xd9dde0, 0x39424e, 0x8a2b2b];
+      const slots = Math.floor((d - 1) / 2.7);
+      for (let i = 0; i < slots; i++) {
+        if ((i * 7 + Math.round(Math.abs(o.x))) % 5 === 3) continue; // 留幾個空位
+        placeModel(g, 'car.glb', { fit: { h: 1.45 }, rotY: CAR_YAW, tint: colors[(i + (o.id.length % 3)) % colors.length], gain: 1.7, z: -d / 2 + 1.7 + i * 2.7, x: -0.2 });
+      }
       return h;
     }
     case 'pond': {
       const r = Math.min(w, d) / 2;
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.6, 24, 1, false, Math.PI, Math.PI), mat(0xb8b5ad));
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.6, 24, 1, false, Math.PI, Math.PI), tileMat('granite', 1.5));
       rim.position.y = 0.3;
-      const water = new THREE.Mesh(new THREE.CylinderGeometry(r - 0.4, r - 0.4, 0.62, 24, 1, false, Math.PI, Math.PI), mat(0x4f8fbf));
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(r - 0.4, r - 0.4, 0.62, 24, 1, false, Math.PI, Math.PI), new THREE.MeshPhongMaterial({ color: 0x35606b, specular: 0xbfd8e0, shininess: 90 }));
       water.position.y = 0.31;
+      placeModel(g, 'rock.glb', { fit: { h: 1.5 }, gain: 2, x: -r * 0.42, y: 0.4 });
       g.add(rim, water);
       return 0.6;
     }
@@ -214,21 +180,9 @@ export function buildOutdoor(g, o) {
     case 'hut': {
       const h = o.h ?? 2.5;
       if (o.style === 'coop') {
-        // 27號夢想雞舍：架高的木屋（西側）＋鐵絲網籠舍，上面是深灰色鋼構屋頂
-        const wood = mat(0x9a6a40);
-        const cw = Math.min(1.8, w * 0.45);
-        g.add(box(cw, 1.3, d - 0.2, wood, -w / 2 + cw / 2, 0.55 + 0.65, 0));
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(box(0.1, 0.55, 0.1, mat(0x5b4636), -w / 2 + cw / 2 + sx * (cw / 2 - 0.1), 0.28, sz * (d / 2 - 0.2)));
-        g.add(new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.24), texMat(plateTexture('夢想雞舍', '#f4e3c3', '#7c4a1e'))).translateX(-w / 2 + cw / 2).translateY(1.6).translateZ(-d / 2 + 0.09).rotateY(Math.PI));
-        const meshW = w - cw;
-        const cage = new THREE.Mesh(new THREE.BoxGeometry(meshW, h - 0.1, d - 0.1), texMat(meshTexture(), { transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-        metricUV(cage.geometry, meshW, h - 0.1, d - 0.1, 0.25, 0.25);
-        cage.position.set(w / 2 - meshW / 2, (h - 0.1) / 2, 0);
-        g.add(cage);
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(box(0.08, h, 0.08, mat(0x6b7280), sx * (w / 2 - 0.04), h / 2, sz * (d / 2 - 0.04)));
-        const roof = box(w + 0.6, 0.08, d + 0.6, mat(0x4b5563), 0, h + 0.1, 0);
-        roof.rotation.x = 0.06;
-        g.add(roof);
+        // 27號夢想雞舍：照實景做的 3D 模型，下面鋪白石子
+        g.add(flat(w + 1.2, d + 1.4, groundMat('concrete', 1, { macro: 0.2 }), 0.03));
+        placeModel(g, 'coop.glb', { fit: { w: w + 0.6 }, rotY: -Math.PI / 2 });
         return h;
       }
       if (o.style === 'metal') {
@@ -249,7 +203,7 @@ export function buildOutdoor(g, o) {
     case 'clinic': {
       // 東平里衛生室：一層樓紅磚房，正面（+x，朝校內停車格）上方有磁磚字帶，屋頂有水塔
       const h = o.h ?? 3.4;
-      const brick = texMat(brickTexture());
+      const brick = tileMat('brick', 1.3, { color: 0xffe2d8 });
       const front = texMat(clinicFrontTexture(d, h));
       const geo = metricUV(new THREE.BoxGeometry(w, h, d), w, h, d, 1, 1, [0]);
       g.add(new THREE.Mesh(geo, [front, brick, mat(0x8f8f8a), brick, brick, brick]).translateY(h / 2));
@@ -283,7 +237,13 @@ export function buildOutdoor(g, o) {
       shadowAll(g);
       return h + 0.6;
     }
-    case 'treehouse': return buildTreehouse(g, o, w, d);
+    case 'treehouse': {
+      // 太平樹屋：照實景做的 3D 模型；載入前先顯示程式畫的版本
+      const simple = new THREE.Group();
+      const h = buildTreehouse(simple, o, w, d);
+      placeModel(g, 'treehouse.glb', { gain: 1.8, fit: { w: w + 0.4 }, rotY: -Math.PI / 2, fallback: simple });
+      return h;
+    }
     case 'bars': {
       // 藍色高低單槓：柱頂黃色頂蓋，橫槓兩端黃色固定環，下方鋪人工草皮
       g.add(flat(w + 1.6, 2.6, mat(0x3f9b4a), 0.035));
@@ -310,11 +270,10 @@ export function buildOutdoor(g, o) {
     }
     case 'deck': {
       const h = o.h ?? 0.45;
-      const wood = mat(0xa58467);
-      g.add(box(w, h, d, wood, 0, h / 2, 0));
-      for (let i = 1; i < Math.floor(w / 0.6); i++) {
-        g.add(box(0.03, 0.01, d, mat(0x7c6450), -w / 2 + i * 0.6, h + 0.005, 0));
-      }
+      const wood = tileMat('deck', 1);
+      const slab = box(w, h, d, wood, 0, h / 2, 0);
+      metricUV(slab.geometry, w, h, d, 1, 1);
+      g.add(slab);
       // 後方（靠馬路側）波浪頂的木牆，中間掛圓牌
       const shape = new THREE.Shape();
       shape.moveTo(-w / 2, 0);
@@ -326,7 +285,7 @@ export function buildOutdoor(g, o) {
       shape.lineTo(w / 2, 0);
       shape.closePath();
       const wallGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: false });
-      const back = new THREE.Mesh(wallGeo, texMat(ribTexture('#8b6b53', '#735643')));
+      const back = new THREE.Mesh(wallGeo, tileMat('deck', 1, { color: 0xe6d6cc }));
       back.position.set(0, h, d / 2 - 0.12);
       back.castShadow = back.receiveShadow = true;
       g.add(back);
@@ -406,6 +365,9 @@ export function buildOutdoor(g, o) {
       for (const sz of [-1, 1]) g.add(box(w, 0.06, 0.08, mat(0xb8b5ad), 0, 0.03, sz * (d / 2 - 0.04)));
       return 0.3;
     }
+    case 'model':
+      placeModel(g, o.model, { fit: o.fit });
+      return o.fit.h ?? 1.5;
     case 'context': {
       const h = o.h ?? 6;
       g.add(box(w, h, d, mat(0xd6d3d1), 0, h / 2, 0));
@@ -650,4 +612,89 @@ function buildSeesaw(g, w, d) {
   g.add(frame);
   shadowAll(g);
   return 1.4;
+}
+
+// 司令台（照片）：前緣是圓弧的檯子，外圈貼學生彩繪；上面是波浪形的綠白頂棚；背牆是繪本草原壁畫。朝操場的一面是 -x
+function buildStage(g, o, w, d) {
+  const h = o.h ?? 5;
+  const white = tileMat('plaster', 2.5, { color: 0xfffaf0 });
+  // 俯視輪廓：前面兩個角是大圓角，從後左走到後右（不含背面）
+  const outline = (pad, r) => {
+    const x0 = -w / 2 - pad;
+    const x1 = w / 2 + Math.min(pad, 0.1);
+    const zz = d / 2 + pad;
+    const pts = [new THREE.Vector2(x1, -zz)];
+    for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 - (i / 10) * (Math.PI / 2); pts.push(new THREE.Vector2(x0 + r + Math.cos(a) * r, -zz + r + Math.sin(a) * r)); }
+    for (let i = 0; i <= 10; i++) { const a = Math.PI - (i / 10) * (Math.PI / 2); pts.push(new THREE.Vector2(x0 + r + Math.cos(a) * r, zz - r + Math.sin(a) * r)); }
+    pts.push(new THREE.Vector2(x1, zz));
+    return pts;
+  };
+  // 沿輪廓拉起一圈帶狀面；yTop、yBottom 可以是「沿周長的函數」，做出波浪
+  const band = (pts, yBottom, yTop, material, sub = 6) => {
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    const p = [];
+    for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < sub; k++) p.push(pts[i].clone().lerp(pts[i + 1], k / sub));
+    p.push(pts[pts.length - 1]);
+    let total = 0;
+    const at = p.map((q, i) => (total += i ? q.distanceTo(p[i - 1]) : 0));
+    p.forEach((q, i) => {
+      const t = at[i] / total;
+      pos.push(q.x, yBottom(t), q.y, q.x, yTop(t), q.y);
+      uv.push(t, 0, t, 1);
+      if (i) { const k = i * 2; idx.push(k - 2, k - 1, k, k, k - 1, k + 1); }
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, material);
+  };
+  const lid = (pts, y, material, up) => {
+    const geo = new THREE.ShapeGeometry(new THREE.Shape(pts)).rotateX(Math.PI / 2);
+    const m = new THREE.Mesh(geo, material);
+    m.position.y = y;
+    return m;
+  };
+  const base = outline(0, 2.2);
+  g.add(band(base, () => 0, () => 1, photoMat('stage-base.jpg').clone()));
+  g.children.at(-1).material.side = THREE.DoubleSide;
+  g.add(lid(base, 1, tileMat('terrazzo', 1.2, { side: THREE.DoubleSide })));
+  const wallH = h - 1.3;
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.3, wallH, d - 1.6), [white, photoMat('stage-mural.jpg'), white, white, white, white]);
+  wall.position.set(w / 2 - 0.3, 1 + wallH / 2, 0);
+  g.add(wall);
+  // 兩側往外張開的斜柱牆
+  for (const sz of [-1, 1]) {
+    const shape = new THREE.Shape([new THREE.Vector2(-0.9, 0), new THREE.Vector2(0.5, 0), new THREE.Vector2(0.5, wallH), new THREE.Vector2(-1.6, wallH)]);
+    const fin = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.35, bevelEnabled: false }), white);
+    fin.position.set(w / 2 - 1.2, 1, sz * (d / 2 - 0.75) - 0.17);
+    g.add(fin);
+  }
+  // 頂棚：下緣、上緣都是波浪；中間一條綠底葉子
+  const roof = outline(0.35, 2.4);
+  const wave = (a, k, p) => (t) => a * Math.sin(t * Math.PI * 2 * k + p);
+  const lo = wave(0.12, 3, 0.4);
+  const hi = wave(0.2, 3, 1.7);
+  const y0 = h - 0.35;
+  const plainWhite = mat(0xf7f5ee, { side: THREE.DoubleSide });
+  g.add(band(roof, (t) => y0 + lo(t), (t) => y0 + 0.45 + lo(t) * 0.7, plainWhite));
+  const leaf = photoPlaneMat('canopy.jpg', { side: THREE.DoubleSide });
+  g.add(band(outline(0.33, 2.4), (t) => y0 + 0.4 + lo(t) * 0.7, (t) => y0 + 1.0 + hi(t), leaf));
+  g.add(band(outline(0.3, 2.4), (t) => y0 + 0.95 + hi(t), (t) => y0 + 1.25 + hi(t) * 1.25, plainWhite));
+  g.add(lid(roof, y0 + 0.12, plainWhite));
+  g.add(lid(outline(0.25, 2.4), y0 + 0.75, tileMat('concrete', 3, { side: THREE.DoubleSide })));
+  // 天花板日光燈
+  for (const z of [-3, 0, 3]) g.add(box(0.12, 0.06, 1.4, mat(0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.4 }), -0.6, y0 + 0.02, z));
+  g.add(cyl(0.05, 0.08, 8, mat(0xd1d5db), w / 2 - 1, h + 4, 0, 10));
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.2, 10, 4), texMat(flagTexture(), { side: THREE.DoubleSide }));
+  const fp = flag.geometry.attributes.position;
+  for (let i = 0; i < fp.count; i++) fp.setZ(i, Math.sin(fp.getX(i) * 3.2) * 0.14); // 旗面隨風起伏
+  flag.geometry.computeVertexNormals();
+  flag.position.set(w / 2 - 0.05, h + 7.3, 0);
+  g.add(flag);
+  shadowAll(g);
+  return h + 1.6;
 }

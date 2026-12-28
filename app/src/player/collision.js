@@ -1,6 +1,6 @@
 // 人物碰撞（平面上的圓形 vs 矩形／圓／線段）與可行走的地面高度，支援樓梯與二樓走廊。
 // 全部從 campus.json 產生，和畫面共用 layout.js，改資料後兩者一起變。
-import { wingLayout, stairLayout, gateParts, railSegments, pingpongBarrier, rcx, rcz, rw, rd, toWorld } from '../scene/layout.js';
+import { bodyPieces, wingLayout, stairLayout, gateParts, railSegments, pingpongBarrier, rcx, rcz, rw, rd, toWorld } from '../scene/layout.js';
 
 const STEP = 0.5; // 能直接跨上／跨下的高度差（走廊台階 0.3 m、木平台 0.45 m）
 const BODY_H = 1.3; // 人物身高，用來判斷障礙物有沒有擋到
@@ -51,10 +51,16 @@ export function buildCollision(data) {
     rects.push(uvRect(0, L.W / 2, -0.1, 0.1, base + fh, base + fh + 1));
   }
 
+  // 會擋住鏡頭的實心東西（牆、樓板、屋頂）；柱子、矮牆、樹幹太細，不算，鏡頭才不會一直跳
+  const solids = [];
+  const solid = (item, r, y0, y1) => solids.push({ ...orientedRect(item, rcx(r), rcz(r), rw(r), rd(r)), y0, y1 });
+
   const inStair = (x, z) => stairs.some(s => inside(s.rect, x, z));
 
   for (const w of data.buildings || []) {
-    const { body, corr, columns, spans } = wingLayout(w, data.buildings);
+    const { body, corr, columns, spans, alongX } = wingLayout(w, data.buildings);
+    for (const pc of bodyPieces(w, body, alongX, data.stairs)) solid(w, pc, 0, top + 3);
+    solid(w, { x0: -w.w / 2 - 0.4, x1: w.w / 2 + 0.4, z0: -w.d / 2 - 0.4, z1: w.d / 2 + 0.4 }, top - 0.15, top + 3);
     flats.push({ rect: orientedRect(w, 0, 0, w.w, w.d), h: base, solid: true }); // 一樓地坪（含走廊）
     const bodyRect = orientedRect(w, rcx(body), rcz(body), rw(body), rd(body), 0, top);
     bodyRect.hole = true;
@@ -64,6 +70,7 @@ export function buildCollision(data) {
       for (let f = 2; f <= w.floors; f++) {
         const y = base + (f - 1) * fh;
         flats.push({ rect: orientedRect(w, rcx(corr), rcz(corr), rw(corr), rd(corr)), h: y, solid: false });
+        solid(w, corr, y - 0.3, y + 0.02);
         // 二樓走廊外側矮牆（只在面向戶外的段落）
         for (const { a, b } of spans) {
           const sw = Math.max(0.25, Math.abs(b.x - a.x));
@@ -71,6 +78,15 @@ export function buildCollision(data) {
           rects.push(orientedRect(w, (a.x + b.x) / 2, (a.z + b.z) / 2, sw, sd, y, y + 1));
         }
       }
+    }
+  }
+
+  for (const st of data.stairs || []) {
+    const L = stairLayout(st, settings);
+    for (const [u0, u1, v0, v1] of [[0, 0.1, 0, L.L], [L.W - 0.1, L.W, 0, L.L], [0, L.W, L.L - 0.1, L.L]]) {
+      const a = L.toLocal(u0, v0);
+      const b = L.toLocal(u1, v1);
+      solid(st, { x0: Math.min(a.lx, b.lx), x1: Math.max(a.lx, b.lx), z0: Math.min(a.lz, b.lz), z1: Math.max(a.lz, b.lz) }, 0, top + 0.3);
     }
   }
 
@@ -84,6 +100,10 @@ export function buildCollision(data) {
     const w = o.w ?? 2;
     const d = o.d ?? 2;
     const h = o.h ?? 3;
+    const whole = { x0: -w / 2, x1: w / 2, z0: -d / 2, z1: d / 2 };
+    if (['hut', 'clinic', 'center', 'shed', 'context'].includes(o.kind)) solid(o, whole, 0, h + 0.6);
+    if (o.kind === 'stage') { solid(o, whole, h - 0.4, h + 0.9); solid(o, { ...whole, x0: w / 2 - 0.5 }, 0, h); }
+    if (o.kind === 'carport') solid(o, whole, h - 0.7, h + 0.2);
     switch (o.kind) {
       case 'stage':
       case 'hut':
@@ -109,9 +129,10 @@ export function buildCollision(data) {
       case 'hoop':
         rects.push(orientedRect(o, -w / 2 + 0.1, 0, 0.3, 0.3, 0, 4));
         break;
+      case 'model':
       case 'banana': {
         const c = toWorld(o, 0, 0);
-        circles.push({ x: c.x, z: c.z, r: 0.2, y0: 0, y1: 3 });
+        circles.push({ x: c.x, z: c.z, r: o.kind === 'model' ? w / 2 : 0.2, y0: 0, y1: 3 });
         break;
       }
       case 'paving':
@@ -265,5 +286,24 @@ export function buildCollision(data) {
 
   const floorOf = y => (y > base + fh * 0.6 ? 2 : 1);
 
-  return { resolve, move, heightAt, underRoof, floorOf, stairs, base, fh };
+  // 鏡頭從人物（from）往後退到 to，途中碰到牆就停在牆前面。回傳可以退的比例 0～1
+  function cameraClear(from, to) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const dz = to.z - from.z;
+    const len = Math.hypot(dx, dy, dz);
+    const n = Math.max(6, Math.ceil(len / 0.16));
+    const near = solids.filter(s => Math.hypot(s.x - from.x, s.z - from.z) < Math.hypot(s.hw, s.hd) + len + 0.5);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const x = from.x + dx * t;
+      const y = from.y + dy * t;
+      const z = from.z + dz * t;
+      if (y < 0.15) return Math.max(0, t - 0.3 / len);
+      for (const s of near) if (y > s.y0 && y < s.y1 && inside(s, x, z, 0.12)) return Math.max(0, t - 0.28 / len);
+    }
+    return 1;
+  }
+
+  return { cameraClear, resolve, move, heightAt, underRoof, floorOf, stairs, base, fh };
 }

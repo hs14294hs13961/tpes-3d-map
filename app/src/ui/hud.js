@@ -47,7 +47,7 @@ export function describe(collection, item) {
   return { icon: '📍', kicker: COLLECTION_NAMES[collection] || '' };
 }
 
-export function createHud({ state, data, onChange, onSelect, onGo, onDrill, onDrillControl }) {
+export function createHud({ state, data, onChange, onSelect, onGo, onEnter, onDrill, onDrillControl }) {
   // ---------- 右側快捷鍵 ----------
   const viewBtn = $('#btn-view');
   const floorBtn = $('#btn-floor');
@@ -270,6 +270,7 @@ export function createHud({ state, data, onChange, onSelect, onGo, onDrill, onDr
     current = ref;
     $('#info-go').hidden = false;
     $('#info-share').hidden = false;
+    $('#info-enter').hidden = !(ref.collection === 'rooms' && item.interior);
     $('#info-drill').hidden = !(ref.collection === 'rooms' && item.evacuation);
     const { kicker } = describe(ref.collection, item);
     $('#info-kicker').textContent = kicker;
@@ -299,6 +300,7 @@ export function createHud({ state, data, onChange, onSelect, onGo, onDrill, onDr
     $('#info-tags').replaceChildren(...tags.map(t => el('li', null, t)));
     $('#info-nearby').hidden = true;
     $('#info-go').hidden = true;
+    $('#info-enter').hidden = true;
     $('#info-drill').hidden = true;
     $('#info-share').hidden = true;
     card.hidden = false;
@@ -306,6 +308,7 @@ export function createHud({ state, data, onChange, onSelect, onGo, onDrill, onDr
     document.body.classList.add('card-open');
   }
 
+  $('#info-enter').addEventListener('click', () => current && onEnter?.(current));
   $('#info-go').addEventListener('click', () => current && onGo?.(current));
   $('#info-drill').addEventListener('click', () => current && onDrill?.(current.id));
 

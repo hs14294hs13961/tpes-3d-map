@@ -1,6 +1,7 @@
-// 方塊造型小學生（身高約 1.3 m），男孩／女孩兩款，走路時擺手擺腳。
-// 人物面向局部 +z。
+// 走路角色：穿太平T 的學生 3D 模型（身高約 1.3 m），面向局部 +z。
+// 模型還沒載好時，先用方塊造型頂著。
 import * as THREE from 'three';
+import { loadPerson, spawnPerson } from './people.js';
 
 const SKIN = 0xf2c9a0;
 const HAIR = 0x2b2118;
@@ -35,12 +36,19 @@ function limb(w, h, d, color, x, y, extra) {
   return pivot;
 }
 
+// kind → 模型與身高（公尺）
+const PEOPLE = {
+  boy: ['student-m1', 1.3], boy2: ['student-m3', 1.3], girl: ['student-f1', 1.3], girl2: ['student-f2', 1.27],
+  uncle: ['uncle', 1.68], director: ['director-zhuang', 1.72],
+};
+const STRIDE = 1.15; // 走路動作一個循環大約走幾公尺（1.3 m 的學生）
+
 export function createCharacter(kind = 'boy') {
   const root = new THREE.Group();
   const body = new THREE.Group(); // 走路時上下彈跳
   root.add(body);
 
-  const girl = kind === 'girl';
+  const girl = kind.startsWith('girl');
   const shirt = TEE;
   const bottom = girl ? 0xb91c1c : 0x1e3a8a;
 
@@ -89,9 +97,42 @@ export function createCharacter(kind = 'boy') {
   marker.renderOrder = 9;
   root.add(marker);
 
+  // 3D 模型載好就換掉方塊人
+  let person = null;
+  const [key, height] = PEOPLE[kind] || PEOPLE.boy;
+  const ready = loadPerson(key).then((model) => {
+    if (!model) return null;
+    person = spawnPerson(model);
+    person.root.scale.multiplyScalar(height / 1.2);
+    root.remove(body);
+    root.add(person.root);
+    return person;
+  });
+  let weight = 0;
+  let lean = 0;
+
+  // 把東西交給人物拿著（位置以身高 1.3 m 的比例換算，跟著人物走）
+  function hold(obj) {
+    root.add(obj);
+  }
+
   let phase = 0;
   // speed：公尺／秒
   function animate(speed, dt) {
+    if (person) {
+      // 站著＝原本站姿，走路＝走路動作；切換時慢慢混合，腳步快慢跟著實際速度
+      const want = speed > 0.05 ? 1 : 0;
+      weight += (want - weight) * Math.min(1, dt * 9);
+      person.walk.setEffectiveWeight(weight);
+      person.walk.timeScale = Math.min(3.2, ((speed / STRIDE) * person.walk.getClip().duration * 1.3) / height);
+      person.mixer.update(dt);
+      // 跑起來身體前傾、上下彈跳
+      lean += (Math.min(0.2, Math.max(0, speed - 1.8) * 0.045) - lean) * Math.min(1, dt * 6);
+      person.root.rotation.x = lean;
+      phase += dt * speed * 3.4;
+      person.root.position.y = Math.abs(Math.sin(phase)) * Math.min(0.07, Math.max(0, speed - 1.8) * 0.02);
+      return;
+    }
     const amp = Math.min(1, speed / 2.5);
     if (speed > 0.05) phase += dt * (5 + speed * 2.5);
     else phase *= 0.85; // 停下時慢慢收回
@@ -103,5 +144,5 @@ export function createCharacter(kind = 'boy') {
     body.position.y = Math.abs(Math.sin(phase)) * 0.04 * amp;
   }
 
-  return { root, animate };
+  return { root, animate, ready, marker, hold };
 }

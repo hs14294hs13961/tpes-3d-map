@@ -22,6 +22,20 @@ export function awardEgg(id) {
   }
 }
 
+/** 記下最佳成績（數字越小越好），回傳 { best, isNew }。 */
+export function bestTime(id, seconds) {
+  const key = `tpes3d-best-${id}`;
+  let best = null;
+  try {
+    best = Number(localStorage.getItem(key)) || null;
+    if (seconds != null && (!best || seconds < best)) {
+      localStorage.setItem(key, String(seconds));
+      return { best: seconds, isNew: true };
+    }
+  } catch { /* 無痕模式存不了就算了 */ }
+  return { best, isNew: false };
+}
+
 /** 群島網站的網址（本機開發、預覽版、正式版各自對應）。 */
 export function islandsUrl() {
   if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return 'http://localhost:5180/';

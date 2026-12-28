@@ -22,6 +22,15 @@
 - 按「儲存」直接寫回 `app/src/data/campus.json`，舊版自動備份到 `tools/backups/`
 - 標籤後面有紅色「?」的，是位置還沒確認的物件
 
+## 共讀站：新增一個月的閱讀挑戰賽
+
+1. 雙擊 `新增閱讀挑戰賽.command`
+2. 回答年月、主題名稱，把題目 Excel 拖進視窗（Wayground 匯入檔或命題工作表都可以，不用另外整理）
+3. 開啟預覽確認：`http://localhost:5173/?room=reading`
+4. 推送到 `main` 就會發布
+
+共讀站會自動多一塊展板。直接開到某個月的連結：`網址/?room=reading&quiz=2026-11`（可以做成 QR Code）。
+
 ## 資料夾
 
 | 路徑 | 內容 |
@@ -32,6 +41,10 @@
 | `app/src/editor/` | 編輯模式 |
 | `app/public/ref/aerial-top.jpg` | 對位用的正上方空拍（已轉成平面圖方向） |
 | `app/vendor/three/` | Three.js 0.169（MIT 授權） |
+| `app/src/reading/` | 共讀站室內、閱讀挑戰賽 |
+| `app/src/data/reading-challenges/` | 閱讀挑戰賽題目，每個月一個檔 |
+| `app/public/tex/`、`app/public/models/` | 照片材質與 3D 模型（來源圖在 `素材/AI生成素材/`） |
+| `tools/reading/` | 題目 Excel 轉檔 |
 | `tools/serve.py` | 本機預覽伺服器（含儲存功能） |
 | `tools/textures/make-textures.swift` | 重新產生校徽、太平T 圖案、校門與衛生室貼圖：在專案資料夾執行 `swift tools/textures/make-textures.swift` |
 | `素材/` | 原始照片與影片（不上傳） |

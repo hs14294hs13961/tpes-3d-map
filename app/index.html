@@ -78,6 +78,7 @@
       <ul id="info-nearby-list"></ul>
     </div>
     <div class="card-actions">
+      <button class="btn primary" id="info-enter" hidden>🚪 走進去看看</button>
       <button class="btn primary" id="info-go">🚶 帶我去</button>
       <button class="btn danger" id="info-drill" hidden>🚨 疏散演練</button>
       <button class="btn" id="info-share">🔗 分享</button>
@@ -149,6 +150,7 @@
         <li>上方<b>搜尋</b>教室，地圖會帶你過去</li>
         <li>按右側<b>「走走看」</b>，用左下搖桿（電腦用 WASD 或方向鍵）帶著小朋友在校園裡走，也可以直接點地面</li>
         <li>按<b>「演練」</b>選一間教室，看地震時要走哪座樓梯到操場中央集合</li>
+        <li>到一樓<b>社區共讀站</b>門口可以走進去，玩每個月的<b>閱讀挑戰賽</b></li>
         <li>右側按鈕切換<b>樓層</b>（1F／2F）與<b>防災圖層</b></li>
       </ol>
       <button class="btn primary wide" id="help-close">開始逛校園</button>
@@ -176,6 +178,14 @@
       <button class="btn" id="drill-stop">結束</button>
     </div>
   </section>
+
+  <!-- 共讀站室內：上方工具列；人走到門口或展板前，下方出現的按鈕 -->
+  <div class="room-bar" id="room-bar" hidden>
+    <b>📚 社區共讀站</b>
+    <button class="btn" id="room-list">🏆 閱讀挑戰賽</button>
+    <button class="btn" id="room-exit">🚪 離開</button>
+  </div>
+  <button class="near-btn" id="near-btn" hidden></button>
 
   <div class="toast" id="toast" hidden></div>
   <div class="loading" id="loading">載入校園中…</div>

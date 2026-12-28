@@ -8,7 +8,9 @@ import { createJoystick } from './player/joystick.js';
 import { createWalk } from './player/walk.js';
 import { createNav } from './nav/nav.js';
 import { createPathLine } from './nav/pathline.js';
-import { preloadTextureImages } from './scene/textures.js';
+import { preloadImages } from './scene/assets.js';
+import { createSky } from './scene/sky.js';
+import { doorPoint, roomFace, doorU } from './scene/layout.js';
 
 const params = new URLSearchParams(location.search);
 const isEdit = params.has('edit');
@@ -17,7 +19,7 @@ let game = null; // 進行中的小遊戲（?game=…）
 
 const [data] = await Promise.all([
   fetch('./src/data/campus.json', { cache: 'no-store' }).then(r => r.json()),
-  preloadTextureImages(), // 班牌上的校徽
+  preloadImages(), // 要畫進貼圖裡的照片材質、班牌上的校徽
 ]);
 
 const state = {
@@ -34,6 +36,8 @@ const stage = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, isSmall ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 stage.appendChild(renderer.domElement);
@@ -43,24 +47,38 @@ const labelRenderer = new CSS2DRenderer({ element: labelsRoot });
 labelRenderer.setSize(window.innerWidth, window.innerHeight);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xdfeaf2);
-scene.fog = new THREE.Fog(0xdfeaf2, 220, 420);
+scene.background = new THREE.Color(0xc9dbe0);
+createSky(scene);
+const FOG_FAR = scene.fog.far;
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x8a9a7a, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-sun.position.set(-60, 120, 50);
+// 光線：天空的藍光從上、草地的反光從下，加上一盞太陽
+scene.add(new THREE.HemisphereLight(0xdcebf7, 0xb3ac94, 2.2));
+const sun = new THREE.DirectionalLight(0xfff1da, 3.0);
+const SUN_DIR = new THREE.Vector3(-0.5, 0.78, 0.42).normalize();
 sun.castShadow = true;
-sun.shadow.mapSize.setScalar(isSmall ? 1024 : 2048);
-Object.assign(sun.shadow.camera, { left: -100, right: 100, top: 80, bottom: -80, near: 10, far: 300 });
-sun.shadow.bias = -0.0005;
-scene.add(sun);
+sun.shadow.mapSize.setScalar(isSmall ? 1536 : 3072);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.05;
+scene.add(sun, sun.target);
+// 影子只算鏡頭附近：走路時集中在人物四周，影子才清楚；鳥瞰時涵蓋整個校園
+const sunAt = new THREE.Vector3(Infinity, 0, 0);
+let sunHalf = 0;
+function aimSun(center, half) {
+  if (half === sunHalf && sunAt.distanceTo(center) < half * 0.12) return;
+  sunHalf = half;
+  sunAt.copy(center);
+  sun.target.position.copy(center);
+  sun.position.copy(center).addScaledVector(SUN_DIR, 140);
+  Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 300 });
+  sun.shadow.camera.updateProjectionMatrix();
+}
 
 // ---------- 相機：鳥瞰（透視）與俯視（正交） ----------
 const CENTER = new THREE.Vector3(6, 0, -6);
 const CAMPUS_WIDTH = 140; // 校園東西寬約 125 m（加邊界），初始畫面盡量放得下
 const BIRD_DIR = new THREE.Vector3(-0.05, 0.68, 0.73).normalize();
 
-const birdCam = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 1000);
+const birdCam = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1400);
 function homeDistance() {
   const aspect = window.innerWidth / window.innerHeight;
   const hHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(birdCam.fov / 2)) * aspect);
@@ -208,7 +226,6 @@ function rebuild() {
       }
     });
   }
-  occluded.clear();
   campus = buildCampus(data, { loader, onLabelClick: ref => handlePick(ref) });
   scene.add(campus.root);
   applyVisibility();
@@ -220,54 +237,43 @@ function isVisible({ type, floor }) {
   const fm = state.floor;
   switch (type) {
     case 'always': return true;
+    case 'pin': return state.view !== 'walk' && isVisible({ type: 'safety', floor });
     case 'reference': return state.reference;
     case 'roof': return fm === 'all';
     case 'shell': return fm === 'all' || floor < fm;
     case 'room': return fm === floor;
     case 'slab': return fm === 'all' || floor <= fm;
+    case 'ceiling': return fm === 'all' || floor < fm;
+    case 'solid': return fm === 'all' || floor < fm;
     case 'facade': return fm === 'all' || floor <= fm; // 教室門窗與班牌：走進走廊（剖面）時也看得到
     case 'stair': return fm !== 'all';
-    case 'safety': return state.safety && (fm === 'all' ? floor === 1 : floor === fm);
+    case 'safety': return state.safety && (fm === 'all' ? floor === (state.view === 'walk' ? walkLevel : 1) : floor === fm);
     default: return true;
   }
 }
 
 function applyVisibility() {
   for (const { obj, vis } of campus.registry) {
-    obj.visible = isVisible(vis) && !occluded.has(obj);
+    obj.visible = isVisible(vis);
     if (obj.visible && vis.type === 'reference') obj.traverse(o => o.userData.load?.());
   }
   labelsDirty = true;
 }
 
-// 走路時擋在鏡頭和人物之間的牆、屋頂、樓板先藏起來
-const occluded = new Set();
-const occRay = new THREE.Raycaster();
-const OCCLUDER_TYPES = new Set(['shell', 'roof', 'slab']);
-let lastOcc = 0;
-function updateOccluders(now) {
-  if (now - lastOcc < 120) return;
-  lastOcc = now;
-  const next = new Set();
-  if (state.view === 'walk') {
-    const from = walkControls.target;
-    const dir = birdCam.position.clone().sub(from);
-    occRay.set(from, dir.clone().normalize());
-    occRay.far = dir.length();
-    const candidates = campus.registry.filter(r => OCCLUDER_TYPES.has(r.vis.type) && isVisible(r.vis));
-    for (const hit of occRay.intersectObjects(candidates.map(c => c.obj), true)) {
-      const owner = candidates.find(c => {
-        for (let p = hit.object; p; p = p.parent) if (p === c.obj) return true;
-        return false;
-      });
-      if (owner) next.add(owner.obj);
-    }
-  }
-  const same = next.size === occluded.size && [...next].every(o => occluded.has(o));
-  if (same) return;
-  occluded.clear();
-  for (const o of next) occluded.add(o);
-  applyVisibility();
+// 走路時鏡頭退到牆或樓板就停住（不把牆藏起來，走進走廊、爬樓梯才像真的在大樓裡）。
+// 只在畫這一格的時候移動鏡頭，畫完還原，使用者轉好的角度與距離不會被改掉。
+let walkLevel = 1;
+let camPull = 1;
+const camKeep = new THREE.Vector3();
+const camShown = new THREE.Vector4(); // 上一格實際用來畫的鏡頭位置（w＝有沒有）
+function pullCamera(dt, solidWorld) {
+  camKeep.copy(birdCam.position);
+  const from = walkControls.target;
+  const want = solidWorld.cameraClear(from, birdCam.position);
+  camPull = want < camPull ? want : Math.min(want, camPull + dt * 1.6); // 靠近要快、退回去要慢，才不會一直跳
+  birdCam.position.lerpVectors(from, camKeep, Math.max(0.06, camPull));
+  camShown.set(birdCam.position.x, birdCam.position.y, birdCam.position.z, 1);
+  walk.root.visible = birdCam.position.distanceTo(from) > 0.75; // 太近就變成第一人稱
 }
 
 // ---------- 選取：資訊卡、光圈、網址 ----------
@@ -314,12 +320,13 @@ function selectRef(ref, { fly: doFly = true, updateHash = true } = {}) {
   // 看不到的東西：切到它所在的樓層、打開防災圖層
   const floor = itemFloor(ref, item);
   let changed = false;
-  if (ref.collection === 'rooms' && state.floor !== floor) (state.floor = floor), (changed = true);
-  if (ref.collection === 'stairs' && state.floor === 'all') (state.floor = 1), (changed = true);
+  const cut = state.view !== 'walk'; // 走路時不切剖面
+  if (cut && ref.collection === 'rooms' && state.floor !== floor) (state.floor = floor), (changed = true);
+  if (cut && ref.collection === 'stairs' && state.floor === 'all') (state.floor = 1), (changed = true);
   if (ref.collection === 'safety') {
     if (!state.safety) (state.safety = true), (changed = true);
     const want = floor > 1 ? floor : state.floor === 'all' ? 'all' : 1;
-    if (state.floor !== want) (state.floor = want), (changed = true);
+    if (cut && state.floor !== want) (state.floor = want), (changed = true);
   }
   if (changed) {
     hud.syncButtons();
@@ -352,8 +359,20 @@ function visibleChain(o) {
 
 // 回傳點到的資料項目（ref）與點到的位置（point）
 function pickHit(clientX, clientY) {
+  const cam = active().camera;
+  // 畫面上的鏡頭可能被牆擋著往前拉過，用同一個位置來算才點得準
+  const pulled = state.view === 'walk' && !game && camShown.w;
+  if (pulled) {
+    camKeep.copy(cam.position);
+    cam.position.set(camShown.x, camShown.y, camShown.z);
+    cam.updateMatrixWorld();
+  }
   pointer.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
-  raycaster.setFromCamera(pointer, active().camera);
+  raycaster.setFromCamera(pointer, cam);
+  if (pulled) {
+    cam.position.copy(camKeep);
+    cam.updateMatrixWorld();
+  }
   for (const hit of raycaster.intersectObject(campus.root, true)) {
     if (!visibleChain(hit.object)) continue;
     for (let p = hit.object; p; p = p.parent) {
@@ -387,6 +406,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   downAt = null;
   if (moved > 6) return;
   if (game?.blockPick) return;
+  if (room) return pickInRoom(e.clientX, e.clientY);
   if (editor?.isGizmoActive()) return;
   if (state.view === 'walk') {
     const { ref, point } = pickHit(e.clientX, e.clientY);
@@ -416,6 +436,7 @@ function applyView() {
   topControls.enabled = state.view === 'top';
   walkControls.enabled = state.view === 'walk';
   if (state.view === 'walk' && !walk.active) {
+    state.floor = 'all';
     walk.enter();
     if (!params.has('game')) hud.toast(coarse ? '用左下搖桿移動，拖曳畫面轉視角' : 'WASD／方向鍵移動，按住 Shift 跑步，拖曳轉視角');
   } else if (state.view !== 'walk' && walk.active) {
@@ -443,10 +464,14 @@ const hud = createHud({
   data,
   onSelect: ref => selectRef(ref),
   onGo: ref => goTo(ref),
+  onEnter: () => enterRoom(),
   onDrill: roomId => startDrill(roomId),
   onDrillControl: drillControl,
   onChange(key) {
-    if (key === 'view') applyView();
+    if (key === 'view') {
+      if (state.view !== 'walk') leaveRoom();
+      applyView();
+    }
     if (key === 'char') return walk.setKind(state.char);
     if (key === 'home') return state.view === 'walk' ? walk.placeCamera() : goHome();
     applyVisibility();
@@ -463,11 +488,10 @@ const walk = createWalk({
   controls: walkControls,
   collision,
   joystick: createJoystick(document.getElementById('joystick')),
-  // 走進室內自動切到所在樓層的剖面，走出去再恢復全棟，鏡頭才不會被樓上擋住
+  // 上下樓時，防災圖示跟著換成那一層的
   onLevelChange(level) {
     if (state.view !== 'walk') return;
-    state.floor = level;
-    hud.syncButtons();
+    walkLevel = level === 2 ? 2 : 1;
     applyVisibility();
   },
 });
@@ -483,6 +507,7 @@ let goingTo = null;
 function goTo(ref) {
   const item = findItem(ref);
   if (!item) return;
+  leaveRoom();
   stopDrill();
   enterWalk();
   const pts = getNav().routeTo({ x: walk.position.x, z: walk.position.z, y: walk.position.y }, ref.collection, item);
@@ -519,6 +544,7 @@ function startDrill(roomId) {
   const room = (data.rooms || []).find(r => r.id === roomId);
   const pts = room && getNav().evacuation(roomId);
   if (!pts) return hud.toast('找不到這間教室的疏散路線');
+  leaveRoom();
   stopGoTo();
   enterWalk();
   selected = null;
@@ -573,6 +599,112 @@ function drillControl(cmd) {
   return false;
 }
 
+// ---------- 共讀站室內與閱讀挑戰賽 ----------
+// 室內是另一個場景，第一次走進去才載入；人物、搖桿、鏡頭沿用走路模式。
+let room = null; // 人在室內時才有值
+let roomCache = null;
+let near = null; // 站在門口或展板前時，下方按鈕要做的事
+const roomItem = (data.rooms || []).find(r => r.interior === 'reading');
+const roomDoor = roomItem && doorPoint(roomItem, data.buildings, 1.0);
+const nearBtn = document.getElementById('near-btn');
+const roomBar = document.getElementById('room-bar');
+
+async function loadRoom() {
+  if (roomCache) return roomCache;
+  const [{ createReadingRoom }, { createQuiz }, { loadChallenges }] = await Promise.all([
+    import('./reading/room.js'), import('./reading/quiz.js'), import('./reading/challenges.js'),
+  ]);
+  const challenges = await loadChallenges();
+  const f = roomFace(roomItem, data.buildings);
+  // 從走廊走進去時，左手邊是北側：門的位置照立面換算到室內座標
+  const doorX = (doorU(roomItem, f.len) - f.len / 2) * Math.sign(f.dirU.z || f.dirU.x);
+  const built = createReadingRoom({ length: f.len - 0.3, depth: Math.min(roomItem.w, roomItem.d) - 0.3, doorX, challenges });
+  const quiz = createQuiz({ challenges, onScore: () => built.refresh(), onClose: () => renderer.domElement.focus?.() });
+  roomCache = { ...built, quiz };
+  return roomCache;
+}
+
+let entering = false;
+async function enterRoom(quizId) {
+  if (room || entering || !roomItem) return;
+  entering = true;
+  hud.toast('走進共讀站…');
+  try {
+    const r = await loadRoom();
+    stopDrill();
+    stopGoTo();
+    selectRef(null);
+    enterWalk();
+    pathLine.clear();
+    // 校園的地點名稱先收起來；回到校園時標籤會自己重新出現
+    labelsRoot.querySelectorAll('.lbl').forEach(n => (n.style.display = 'none'));
+    room = r;
+    camPull = 1;
+    walk.setWorld(r, r.spawn.at, r.spawn.toward);
+    document.body.classList.add('in-room');
+    roomBar.hidden = false;
+    if (quizId) r.quiz.open(quizId);
+  } catch (e) {
+    console.warn('共讀站載入失敗', e);
+    hud.toast('共讀站沒有載入成功，請再試一次');
+  } finally {
+    entering = false;
+  }
+}
+function leaveRoom() {
+  if (!room) return;
+  if (room.quiz.isOpen) room.quiz.close();
+  room = null;
+  setNear(null);
+  document.body.classList.remove('in-room');
+  roomBar.hidden = true;
+  const y = data.settings.buildingBase;
+  walk.setWorld({ scene, collision }, { x: roomDoor.x, y, z: roomDoor.z }, { x: roomDoor.x, z: roomDoor.z - 5 }); // 面向走廊北端，鏡頭後面才有空間
+  labelsDirty = true;
+}
+document.getElementById('room-exit').addEventListener('click', leaveRoom);
+document.getElementById('room-list').addEventListener('click', () => room?.quiz.openList());
+
+function setNear(next) {
+  if (next?.key === near?.key) return;
+  near = next;
+  nearBtn.hidden = !near;
+  if (near) nearBtn.textContent = near.label;
+}
+nearBtn.addEventListener('click', () => near?.act());
+window.addEventListener('keydown', e => {
+  if (!near || e.target.matches?.('input, textarea, select, button')) return;
+  if (e.key === 'Enter' || e.key.toLowerCase() === 'e') { e.preventDefault(); near.act(); }
+});
+function updateNear() {
+  if (game || drill || goingTo || state.view !== 'walk') return setNear(null);
+  const p = walk.position;
+  if (!room) {
+    const close = roomDoor && p.y < 1.5 && Math.hypot(p.x - roomDoor.x, p.z - roomDoor.z) < 1.9;
+    return setNear(close ? { key: 'enter', label: '🚪 走進共讀站', act: () => enterRoom() } : null);
+  }
+  if (room.quiz.isOpen) return setNear(null);
+  const s = room.stands.map(st => ({ st, d: Math.hypot(p.x - st.x, p.z - st.z) })).sort((a, b) => a.d - b.d)[0];
+  if (s && s.d < 1.25) return setNear({ key: s.st.id, label: `📖 挑戰：${s.st.label}`, act: () => room.quiz.open(s.st.id) });
+  if (Math.hypot(p.x - room.door.x, p.z - room.door.z) < 0.75) return setNear({ key: 'exit', label: '🚪 回到走廊', act: leaveRoom });
+  setNear(null);
+}
+
+function pickInRoom(x, y) {
+  pointer.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+  const cam = active().camera;
+  camKeep.copy(cam.position);
+  if (camShown.w) cam.position.set(camShown.x, camShown.y, camShown.z);
+  cam.updateMatrixWorld();
+  raycaster.setFromCamera(pointer, cam);
+  cam.position.copy(camKeep);
+  cam.updateMatrixWorld();
+  const hit = raycaster.intersectObjects(room.scene.children, true).find(h => !walk.root.getObjectById(h.object.id));
+  if (!hit) return;
+  if (hit.object.userData.challenge) return room.quiz.open(hit.object.userData.challenge);
+  if (hit.point.y < 0.2) walk.setTarget(hit.point.x, hit.point.z);
+}
+
 if (isEdit) {
   document.body.classList.add('editing');
   const { createEditor } = await import('./editor/editor.js');
@@ -607,11 +739,14 @@ if (!isEdit && GAMES.includes(params.get('game'))) {
     import('./player/character.js'),
   ]);
   selectRef(null, { updateHash: false });
+  state.safety = false; // 遊戲裡不顯示防災圖示，畫面才清楚
+  applyVisibility();
   game = startGame({ scene, camera: birdCam, birdControls, walkControls, walk, collision, hud, data, enterWalk, createCharacter });
 }
 
 document.getElementById('loading').hidden = true;
 if (game) { /* 小遊戲自己有開場說明 */ }
+else if (!isEdit && params.get('room') === 'reading') enterRoom(params.get('quiz')); // 分享連結：直接走進共讀站（可指定月份）
 else if (location.hash) openFromHash();
 else if (!isEdit) hud.maybeShowHelp();
 
@@ -662,6 +797,25 @@ window.addEventListener('resize', () => {
   labelsDirty = true;
 });
 
+const ZERO = new THREE.Vector3();
+const SUN_CENTER = new THREE.Vector3(2, 0, -5);
+// 比較舊的手機跑不順時，自動降低畫面解析度與影子精細度（最多降兩次），讓操作保持順暢
+let slowSum = 0;
+let slowN = 0;
+let lowered = 0;
+let shadowSkip = false;
+function autoQuality(dt, now) {
+  if (lowered >= 2 || now < 6000 || dt > 0.25 || document.hidden) return; // 剛載入、切走畫面時不算
+  slowSum += dt;
+  if (++slowN < 90) return;
+  const avg = slowSum / slowN;
+  slowSum = slowN = 0;
+  if (avg < 0.045) return; // 每秒 22 格以上就不用動
+  lowered++;
+  renderer.setPixelRatio(Math.max(0.8, renderer.getPixelRatio() * 0.72));
+  shadowSkip = true;
+}
+let frameNo = 0;
 let lastFrame = performance.now();
 renderer.setAnimationLoop(now => {
   const dt = (now - lastFrame) / 1000;
@@ -670,11 +824,23 @@ renderer.setAnimationLoop(now => {
   stepFly(now);
   if (!game?.paused) walk.update(dt); // 小遊戲暫停時人物也停住
   game?.update(dt, now);
-  updateOccluders(now);
   if (!game?.ownsCamera) controls.update();
   if (ring.visible) ring.material.opacity = 0.55 + 0.35 * Math.sin(now / 250);
   updateCompass();
-  renderer.render(scene, camera);
-  labelRenderer.render(scene, camera);
+  scene.fog.far = state.view === 'top' ? 5000 : FOG_FAR; // 俯視鏡頭很高，不要蒙上一層霧
+  const walking = state.view === 'walk' && !game?.ownsCamera;
+  if (room) room.update(dt);
+  else if (walking) aimSun(walk.position, 34);
+  else if (game) aimSun(ZERO, 46);
+  else aimSun(SUN_CENTER, 105);
+  if (walking) pullCamera(dt, room ? room.collision : collision);
+  else camShown.w = 0;
+  updateNear();
+  autoQuality(dt, now);
+  renderer.shadowMap.autoUpdate = !shadowSkip || frameNo++ % 3 === 0;
+  const world = room ? room.scene : scene;
+  renderer.render(world, camera);
+  if (!room) labelRenderer.render(scene, camera);
+  if (walking) birdCam.position.copy(camKeep);
   declutter(now);
 });

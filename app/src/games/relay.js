@@ -2,7 +2,7 @@
 // 左右輪流按（← → 或畫面左右兩顆鍵）讓跑者加速；進入接力區後，指針跑進綠色區時按「接棒」才能順利交棒。
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/CSS2DRenderer.js';
-import { createGameUi, awardEgg } from './common.js';
+import { createGameUi, awardEgg, bestTime } from './common.js';
 
 const LEGS = 4;
 const ZONE = 0.1; // 每一棒最後這段（佔一圈的比例，約 13 公尺）是接力區
@@ -17,6 +17,29 @@ const TEAMS = [
   { name: '紫隊', color: 0x8b5cf6, base: 5.1 },
 ];
 const LANES = [0, 1, 2, 3, 4]; // 第 1～5 道（從內圈算 0 起），每場重新抽
+
+// 背上的號碼布：隊伍顏色＋道次，遠遠就分得出是哪一隊
+function bibTexture(color, text) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = `#${color.toString(16).padStart(6, '0')}`;
+  ctx.beginPath();
+  ctx.roundRect(4, 4, 120, 120, 18);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.roundRect(16, 16, 96, 96, 10);
+  ctx.fill();
+  ctx.fillStyle = '#1f2937';
+  ctx.font = '900 84px "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 64, 70);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 export function startGame({ scene, camera, birdControls, data, createCharacter }) {
   const track = data.sports.find((s) => s.kind === 'track');
@@ -71,13 +94,19 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
 
   // 每隊四位跑者，站在各自那一棒的起點；腳下光圈換成隊伍顏色
   const batonGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.32, 10).rotateX(Math.PI / 2);
+  const bibGeo = new THREE.PlaneGeometry(0.2, 0.2);
   const teams = TEAMS.map((t, i) => {
     const lane = LANES[i];
+    const bibMat = new THREE.MeshLambertMaterial({ map: bibTexture(t.color, t.name[0]), transparent: true });
     const runners = Array.from({ length: LEGS }, (_, k) => {
-      const c = createCharacter(k % 2 ? 'girl' : 'boy');
+      const c = createCharacter(['boy', 'girl', 'boy2', 'girl2'][(k + i) % 4]);
       c.root.traverse((o) => {
         if (o.geometry?.type === 'RingGeometry') o.material = new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.9, depthWrite: false });
       });
+      const bib = new THREE.Mesh(bibGeo, bibMat);
+      bib.position.set(0, 0.56, -0.17);
+      bib.rotation.y = Math.PI;
+      c.root.add(bib);
       root.add(c.root);
       return c;
     });
@@ -94,6 +123,18 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
     return { ...t, lane, runners, baton, tag, f: 0, leg: 0, speed: 0, wait: 0, done: false, time: 0, handed: false };
   });
   const me = teams[0];
+
+  // 場邊：莊主任在起跑線旁當裁判，同學在旁邊加油（跳上跳下）
+  const crowd = ['director', 'girl', 'boy2', 'girl2', 'boy'].map((kind, i) => {
+    const c = createCharacter(kind);
+    c.marker.visible = false;
+    const outside = R + LW * 6 + 1.1;
+    if (i === 0) c.root.position.set(START_X, 0, -outside);
+    else c.root.position.set(START_X + 1.6 + i * 1.3, 0, -outside - 0.3 * (i % 2));
+    c.root.rotation.y = 0.35 * (i % 2 ? 1 : -1);
+    root.add(c.root);
+    return { c, phase: i * 1.7, cheer: i > 0 };
+  });
 
   // 操作：左右輪流按
   const pad = ui.el('div', 'game-pad');
@@ -151,7 +192,7 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
 
   function handOff(t, quality) {
     const prev = t.runners[t.leg];
-    setTimeout(() => { prev.root.visible = false; }, 1000); // 交完棒的人一秒後走出跑道，不擋鏡頭
+    t.fade = setTimeout(() => { prev.root.visible = false; }, 1000); // 交完棒的人一秒後走出跑道，不擋鏡頭
     t.f = nextF(t); // 新的一棒從他接到棒的地方接著跑
     t.leg++;
     prev.root.remove(t.baton);
@@ -192,7 +233,8 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
     me.tag.element.textContent = `你・第 ${me.lane + 1} 道`;
     ui.setStat('lane', '道次', `第 ${me.lane + 1} 道`);
     for (const t of teams) {
-      t.runners.forEach((c) => { c.root.remove(t.baton); if (t.tag) c.root.remove(t.tag); c.root.visible = true; });
+      clearTimeout(t.fade);
+      t.runners.forEach((c, k0) => { c.root.remove(t.baton); if (t.tag) c.root.remove(t.tag); c.root.visible = k0 < 2; });
       Object.assign(t, { f: 0, leg: 0, speed: 0, wait: 0, done: false, time: 0, passAt: 0.3 + Math.random() * 0.45 });
       t.runners[0].root.add(t.baton);
       if (t.tag) t.runners[0].root.add(t.tag);
@@ -242,11 +284,13 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
     const rank = order.indexOf(me) + 1;
     const win = rank === 1;
     const egg = win && awardEgg('relay-baton');
+    const record = bestTime('relay', Math.round(me.time * 10) / 10);
     ui.result({
       win,
       heading: win ? '太平隊第一名！' : `太平隊第 ${rank} 名`,
       lines: [
         order.map((t, i) => `${i + 1}. ${t.name} ${t.time.toFixed(1)} 秒`).join('　'),
+        `太平隊 ${me.time.toFixed(1)} 秒，${record.isNew ? '🏅 是你目前最快的紀錄！' : `最快紀錄 ${record.best.toFixed(1)} 秒`}`,
         win ? '莊主任說：「跑得好，接棒也接得漂亮！」' : '左右手指輪流按更快喔；接棒時看準指針進綠色區再按。',
       ],
       egg,
@@ -285,7 +329,9 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
       put(next, nextF(t), t.lane);
       next.animate(inZone(t) ? t.speed : 0, dt);
     }
-    for (let k = 0; k < t.leg; k++) t.runners[k].animate(0, dt);
+    // 只畫當棒和下一棒：畫面上人少，手機才跑得順
+    for (let k = t.leg + 2; k < LEGS; k++) t.runners[k].root.visible = false;
+    if (next) next.root.visible = true;
   }
 
   function snapCamera() {
@@ -344,6 +390,11 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
       }
     } else {
       teams.forEach((t) => t.runners[t.leg].animate(0, dt));
+    }
+    for (const s of crowd) {
+      s.phase += dt * 7;
+      if (s.cheer) s.c.root.position.y = state === 'play' ? Math.max(0, Math.sin(s.phase)) * 0.16 : 0;
+      s.c.animate(0, dt);
     }
     cameraTarget();
     const k = Math.min(1, dt * 6);

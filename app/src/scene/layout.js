@@ -14,6 +14,10 @@ export function wingLayout(w, wings = []) {
     if (side === 'north') { body.z0 += cw; corr.z1 = body.z0; }
     if (side === 'west') { body.x0 += cw; corr.x1 = body.x0; }
     if (side === 'east') { body.x1 -= cw; corr.x0 = body.x1; }
+    // trimEnd：走廊在（局部座標）正向那一端提早結束，後面是樓梯間
+    const trim = w.corridor.trimEnd || 0;
+    if (side === 'south' || side === 'north') corr.x1 -= trim;
+    else corr.z1 -= trim;
   }
   const columns = [];
   const spans = [];
@@ -77,8 +81,9 @@ export function roomFace(room, wings) {
     const half = L.alongX ? room.w / 2 : room.d / 2;
     const c = L.alongX ? lx : lz;
     // 相鄰教室的牆面要接齊，不能留縫（剖面時縫後面是空的）
-    const a = Math.max(L.alongX ? body.x0 : body.z0, c - half);
-    const b = Math.min(L.alongX ? body.x1 : body.z1, c + half);
+    // 超出走廊的部分（例如樓梯間後面）不畫門窗
+    const a = Math.max(L.alongX ? L.corr.x0 : L.corr.z0, c - half);
+    const b = Math.min(L.alongX ? L.corr.x1 : L.corr.z1, c + half);
     if (b - a < 0.5) return null;
     switch (L.side) {
       case 'south': return { wing: w, len: b - a, origin: { x: a, z: body.z1 }, dirU: { x: 1, z: 0 }, normal: { x: 0, z: 1 } };
@@ -177,4 +182,37 @@ export function toWorld(item, lx, lz) {
   const c = Math.cos(a);
   const s = Math.sin(a);
   return { x: item.x + lx * c + lz * s, z: item.z - lx * s + lz * c };
+}
+
+// 建物本體扣掉樓梯間之後剩下的方塊（樓梯在本體裡面時，那一塊要挖空，走進去才看得到樓梯）
+export function bodyPieces(w, body, alongX, stairs = []) {
+  const pieces = [];
+  const [a0, a1] = alongX ? [body.x0, body.x1] : [body.z0, body.z1];
+  let from = a0;
+  const box = (s0, s1, c0, c1) => (alongX ? { x0: s0, x1: s1, z0: c0, z1: c1 } : { x0: c0, x1: c1, z0: s0, z1: s1 });
+  const [c0, c1] = alongX ? [body.z0, body.z1] : [body.x0, body.x1];
+  for (const st of stairs) {
+    const { lx, lz } = toLocal(w, st.x, st.z);
+    if (lx < body.x0 || lx > body.x1 || lz < body.z0 || lz > body.z1) continue;
+    const half = (alongX ? st.w : st.d) / 2;
+    const cHalf = (alongX ? st.d : st.w) / 2;
+    const s = alongX ? lx : lz;
+    const c = alongX ? lz : lx;
+    if (s - half - from > 0.05) pieces.push(box(from, s - half, c0, c1));
+    if (c - cHalf - c0 > 0.05) pieces.push(box(s - half, s + half, c0, c - cHalf));
+    if (c1 - (c + cHalf) > 0.05) pieces.push(box(s - half, s + half, c + cHalf, c1));
+    from = s + half;
+  }
+  if (a1 - from > 0.05) pieces.push(box(from, a1, c0, c1));
+  return pieces;
+}
+
+// 教室門口（世界座標）：u＝門中心，out＝門外走廊上站的位置
+export const DOOR_W = 1.2;
+export const doorU = (r, len) => (r.doorSide === 'left' ? 0.55 + DOOR_W / 2 : len - 0.55 - DOOR_W / 2);
+export function doorPoint(room, wings, out = 1.2) {
+  const f = roomFace(room, wings);
+  if (!f) return null;
+  const u = doorU(room, f.len);
+  return toWorld(f.wing, f.origin.x + f.dirU.x * u + f.normal.x * out, f.origin.z + f.dirU.z * u + f.normal.z * out);
 }

@@ -83,6 +83,11 @@ export function gableRoof(w, d, rise, ridgeAlongZ, material) {
   shape.closePath();
   const geo = new THREE.ExtrudeGeometry(shape, { depth: L, bevelEnabled: false });
   geo.translate(0, 0, -L / 2);
+  // 屋面的 UV：沿屋脊的公尺數、離屋脊的斜面距離，瓦片大小才會一致
+  const side = geo.groups.find(gr => gr.materialIndex === 1);
+  const pos = geo.attributes.position;
+  const k = Math.hypot(rise, S / 2) / (S / 2);
+  if (side) for (let i = side.start; i < side.start + side.count; i++) geo.attributes.uv.setXY(i, pos.getZ(i), Math.abs(pos.getX(i)) * k);
   if (!ridgeAlongZ) geo.rotateY(Math.PI / 2);
   const m = new THREE.Mesh(geo, material);
   m.castShadow = true;
