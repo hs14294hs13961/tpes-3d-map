@@ -41,7 +41,6 @@ const PEOPLE = {
   boy: ['student-m1', 1.3], boy2: ['student-m3', 1.3], girl: ['student-f1', 1.3], girl2: ['student-f2', 1.27],
   uncle: ['uncle', 1.68], director: ['director-zhuang', 1.72],
 };
-const STRIDE = 1.15; // 走路動作一個循環大約走幾公尺（1.3 m 的學生）
 
 export function createCharacter(kind = 'boy') {
   const root = new THREE.Group();
@@ -103,34 +102,62 @@ export function createCharacter(kind = 'boy') {
   const ready = loadPerson(key).then((model) => {
     if (!model) return null;
     person = spawnPerson(model);
+    size = person.root.scale.y * (height / 1.2);
     person.root.scale.multiplyScalar(height / 1.2);
     root.remove(body);
     root.add(person.root);
+    root.updateWorldMatrix(true, true);
+    const toRoot = root.matrixWorld.clone().invert();
+    restInv = Object.fromEntries(['LeftHand', 'Spine02'].map((n) => {
+      const local = toRoot.clone().multiply(person.root.getObjectByName(n).matrixWorld);
+      return [n, { inv: local.clone().invert(), pos: new THREE.Vector3().setFromMatrixPosition(local) }];
+    }));
     return person;
   });
-  let weight = 0;
-  let lean = 0;
+  let size = 1;
+  let breath = Math.random() * 6;
 
-  // 把東西交給人物拿著（位置以身高 1.3 m 的比例換算，跟著人物走）
+  // 右手提著東西走（吹葉機）：obj 的位置＝離手的距離，每一格都跟著手
+  let held = null;
+  const hand = new THREE.Vector3();
   function hold(obj) {
     root.add(obj);
+    held = { obj, off: obj.position.clone() };
+    ready.then((p) => p?.setGrip(true));
+  }
+
+  // 把東西固定在某根骨頭上（接力棒、號碼布），跟著身體動。obj 的位置以「站直時」的人物座標給；
+  // atBone＝true 時改成以那根骨頭為原點
+  let restInv = null;
+  function attach(obj, boneName, atBone = false) {
+    const at = obj.userData.at ??= { p: obj.position.clone(), q: obj.quaternion.clone() };
+    root.add(obj);
+    ready.then((p) => {
+      if (!p || obj.parent !== root) return; // 模型讀不到，或已經交給下一個人
+      const rest = restInv[boneName];
+      const m = new THREE.Matrix4().compose(atBone ? at.p.clone().add(rest.pos) : at.p, at.q, new THREE.Vector3(1, 1, 1));
+      m.premultiply(rest.inv).decompose(obj.position, obj.quaternion, obj.scale);
+      p.root.getObjectByName(boneName).add(obj);
+    });
+  }
+  function detach(obj) {
+    obj.removeFromParent();
+    obj.position.copy(obj.userData.at.p);
+    obj.quaternion.copy(obj.userData.at.q);
+    obj.scale.set(1, 1, 1);
   }
 
   let phase = 0;
   // speed：公尺／秒
   function animate(speed, dt) {
     if (person) {
-      // 站著＝原本站姿，走路＝走路動作；切換時慢慢混合，腳步快慢跟著實際速度
-      const want = speed > 0.05 ? 1 : 0;
-      weight += (want - weight) * Math.min(1, dt * 9);
-      person.walk.setEffectiveWeight(weight);
-      person.walk.timeScale = Math.min(3.2, ((speed / STRIDE) * person.walk.getClip().duration * 1.3) / height);
-      person.mixer.update(dt);
-      // 跑起來身體前傾、上下彈跳
-      lean += (Math.min(0.2, Math.max(0, speed - 1.8) * 0.045) - lean) * Math.min(1, dt * 6);
-      person.root.rotation.x = lean;
-      phase += dt * speed * 3.4;
-      person.root.position.y = Math.abs(Math.sin(phase)) * Math.min(0.07, Math.max(0, speed - 1.8) * 0.02);
+      person.move((speed * 1.2) / height, dt);
+      breath += dt;
+      person.root.scale.y = size * (1 + Math.sin(breath * 2.2) * 0.005); // 站著也有呼吸
+      if (held) {
+        person.root.getObjectByName('RightHand').getWorldPosition(hand);
+        held.obj.position.copy(root.worldToLocal(hand)).add(held.off);
+      }
       return;
     }
     const amp = Math.min(1, speed / 2.5);
@@ -144,5 +171,5 @@ export function createCharacter(kind = 'boy') {
     body.position.y = Math.abs(Math.sin(phase)) * 0.04 * amp;
   }
 
-  return { root, animate, ready, marker, hold };
+  return { root, animate, ready, marker, hold, attach, detach };
 }

@@ -106,12 +106,12 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
       const bib = new THREE.Mesh(bibGeo, bibMat);
       bib.position.set(0, 0.56, -0.17);
       bib.rotation.y = Math.PI;
-      c.root.add(bib);
+      c.attach(bib, 'Spine02');
       root.add(c.root);
       return c;
     });
     const baton = new THREE.Mesh(batonGeo, new THREE.MeshLambertMaterial({ color: t.me ? 0xf59e0b : t.color }));
-    baton.position.set(0.28, 0.55, 0.12);
+    baton.position.set(0, -0.05, 0.07); // 離左手的距離
     let tag = null;
     if (t.me) {
       const e = document.createElement('div');
@@ -195,9 +195,9 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
     t.fade = setTimeout(() => { prev.root.visible = false; }, 1000); // 交完棒的人一秒後走出跑道，不擋鏡頭
     t.f = nextF(t); // 新的一棒從他接到棒的地方接著跑
     t.leg++;
-    prev.root.remove(t.baton);
+    prev.detach(t.baton);
     if (t.tag) prev.root.remove(t.tag);
-    t.runners[t.leg].root.add(t.baton);
+    t.runners[t.leg].attach(t.baton, 'LeftHand', true);
     if (t.tag) t.runners[t.leg].root.add(t.tag);
     t.passAt = 0.3 + Math.random() * 0.45;
     if (quality === 'perfect') t.speed = Math.min(MAX_SPEED, t.speed + 0.8);
@@ -234,9 +234,10 @@ export function startGame({ scene, camera, birdControls, data, createCharacter }
     ui.setStat('lane', '道次', `第 ${me.lane + 1} 道`);
     for (const t of teams) {
       clearTimeout(t.fade);
-      t.runners.forEach((c, k0) => { c.root.remove(t.baton); if (t.tag) c.root.remove(t.tag); c.root.visible = k0 < 2; });
+      if (t.baton.parent) t.runners[0].detach(t.baton);
+      t.runners.forEach((c, k0) => { if (t.tag) c.root.remove(t.tag); c.root.visible = k0 < 2; });
       Object.assign(t, { f: 0, leg: 0, speed: 0, wait: 0, done: false, time: 0, passAt: 0.3 + Math.random() * 0.45 });
-      t.runners[0].root.add(t.baton);
+      t.runners[0].attach(t.baton, 'LeftHand', true);
       if (t.tag) t.runners[0].root.add(t.tag);
       t.runners.forEach((c, k) => put(c, k ? k / LEGS - ZONE : 0, t.lane)); // 後三棒站在各自接力區的起點
       t.form = 0.92 + Math.random() * 0.12; // 今天狀況好不好

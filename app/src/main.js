@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { embedded, backToIslands, notifyReady } from './ui/islands.js';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { CSS2DRenderer } from 'three/addons/CSS2DRenderer.js';
 import { buildCampus } from './scene/build.js';
@@ -644,6 +645,7 @@ async function enterRoom(quizId) {
     document.body.classList.add('in-room');
     roomBar.hidden = false;
     if (quizId) r.quiz.open(quizId);
+    notifyReady();
   } catch (e) {
     console.warn('共讀站載入失敗', e);
     hud.toast('共讀站沒有載入成功，請再試一次');
@@ -662,7 +664,9 @@ function leaveRoom() {
   walk.setWorld({ scene, collision }, { x: roomDoor.x, y, z: roomDoor.z }, { x: roomDoor.x, z: roomDoor.z - 5 }); // 面向走廊北端，鏡頭後面才有空間
   labelsDirty = true;
 }
-document.getElementById('room-exit').addEventListener('click', leaveRoom);
+const roomExit = document.getElementById('room-exit');
+if (embedded) roomExit.textContent = '🏝️ 回到群島';
+roomExit.addEventListener('click', () => (embedded ? backToIslands() : leaveRoom()));
 document.getElementById('room-list').addEventListener('click', () => room?.quiz.openList());
 
 function setNear(next) {

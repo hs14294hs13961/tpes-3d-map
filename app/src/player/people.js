@@ -1,6 +1,6 @@
 // 3D 人物：和「太平群島」網站共用同一批模型與處理方式（那邊的 src/scene/characters.js）。
 // 讀模型、把真正的太平T 圖案印進衣服貼圖、複製給每個人物。
-// 模型都是同一套 24 根骨頭的骨架，身高 1.2 公尺、面向 +z，內含一段原地走路動作。
+// 模型都是同一套 24 根骨頭的骨架，身高 1.2 公尺、面向 +z。走路與跑步動作另外放在 move-*.glb。
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/SkeletonUtils.js';
@@ -226,84 +226,120 @@ export function lowerArms(root) {
   root.updateMatrixWorld(true);
 }
 
-// 原始動作的手幾乎貼著身體，遠看像沒有擺手，所以依腿的節奏再加一段前後擺動。單位：弧度
-const ARM_SWING = 0.36;
-const ELBOW_REST = 0.08, ELBOW_SWING = 0.28;
+// ── 走路與跑步動作 ─────────────────────────────────
+// 動作檔只有骨架（tools/models/extract_motion.py 抽出來的），全部人物共用。
+// 每個人的站姿、骨頭長度都不同，所以搬「世界座標裡轉了多少」，不直接套骨頭角度。
+const MOVES = { walk: 'move-walk.glb', run: 'move-run.glb' };
+// 動作來自一般身材的人，Q 版人物身體比較圓，手臂要往外張開才不會黏在身上、插進衣服裡。單位：弧度
+const ARM_OUT = { walk: 0.4, run: 0.42 };
+const LIMBS = ['LeftArm', 'LeftForeArm', 'RightArm', 'RightForeArm', 'LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg'];
+const FPS = 30;
 
-// 腿的節奏：左右大腿前後的差，1＝右腿最前面、-1＝左腿最前面。原始動作左右不對稱，先扣掉平均，手才不會只往前擺
-function legRhythm(clip, src) {
-  const thigh = (name) => {
-    const bone = src.getObjectByName(name);
-    const axis = bone.children[0].position.clone().normalize();
-    const parent = bone.parent.getWorldQuaternion(new THREE.Quaternion());
-    const track = clip.tracks.find((t) => t.name === `${name}.quaternion`).createInterpolant();
-    const q = new THREE.Quaternion(), v = new THREE.Vector3();
-    return (t) => v.copy(axis).applyQuaternion(q.fromArray(track.evaluate(t))).applyQuaternion(parent).z;
-  };
-  const left = thigh('LeftUpLeg'), right = thigh('RightUpLeg');
-  const raw = (t) => right(t) - left(t);
-  const samples = Array.from({ length: 120 }, (_, i) => raw((clip.duration * i) / 120));
-  const mean = samples.reduce((n, v) => n + v, 0) / samples.length;
-  const peak = Math.max(...samples.map((v) => Math.abs(v - mean)));
-  return (t) => (raw(t) - mean) / peak;
-}
+const V = () => new THREE.Vector3();
+const Q = () => new THREE.Quaternion();
+const boneDir = (b) => b.children[0].getWorldPosition(V()).sub(b.getWorldPosition(V())).normalize();
+const bonesOf = (root) => {
+  const map = {};
+  root.traverse((o) => { if (o.name && o.parent && (o.isBone || o.children.length || /Hand|Toe|Head/.test(o.name))) map[o.name] ??= o; });
+  return map;
+};
 
-// 某根手臂骨頭在時間 t 要往前轉多少（遠離腳的方向），沒有這根骨頭就回 null
-function armForward(name, s) {
-  const side = name.startsWith('Left') ? 1 : -1; // 右腿在前時左手在前
-  if (name.endsWith('ForeArm')) return ELBOW_REST + ELBOW_SWING * Math.max(0, s * side);
-  if (name.endsWith('Arm')) return ARM_SWING * s * side;
-  return null;
-}
+/**
+ * 把動作搬到某個人物身上。回傳動作片段，以及：
+ * speed：照原速播放時，踩在地上的腳往後推的速度（公尺／秒）；腳步配合它，腳才不會在地上滑。
+ * offset：左腳跨到最前面的時間點（0～1），走路和跑步混合時用來對齊左右腳。
+ */
+function retarget(name, move, tgt) {
+  const src = move.scene;
+  const clip = move.animations[0];
+  const mixer = new THREE.AnimationMixer(src);
+  const sb = bonesOf(src), tb = bonesOf(tgt);
+  const names = [];
+  tgt.traverse((o) => { if (o.isBone && sb[o.name] && clip.tracks.some((t) => t.name === `${o.name}.quaternion`)) names.push(o.name); });
 
-// 全部島民共用男 1 的走路動作。原始動作連骨頭長度都寫死，直接套別人會被壓扁，
-// 所以只取「相對站姿轉了多少」，再加到各自的站姿上；臀部位移照腿長比例縮放。
-function retargetWalk(clip, src, tgt) {
-  const tracks = [];
-  const q = new THREE.Quaternion(), turn = new THREE.Quaternion();
-  const sideways = new THREE.Vector3(1, 0, 0);
-  const rhythm = legRhythm(clip, src);
-  for (const t of clip.tracks) {
-    const [name, prop] = t.name.split('.');
-    const a = src.getObjectByName(name), b = tgt.getObjectByName(name);
-    if (!a || !b) continue;
-    if (prop === 'quaternion') {
-      const inv = (a.userData.rest0 || a.quaternion).clone().invert();
-      const values = new Float32Array(t.values.length);
-      const isArm = armForward(name, 0) !== null;
-      const parent = b.parent.getWorldQuaternion(new THREE.Quaternion()), parentInv = parent.clone().invert();
-      for (let i = 0; i < values.length; i += 4) {
-        q.fromArray(t.values, i).multiply(inv).multiply(b.quaternion);
-        if (isArm) { // 繞身體左右軸前後轉；換算到父骨頭座標，每款站姿不同也一樣往前
-          turn.setFromAxisAngle(sideways, -armForward(name, rhythm(t.times[i / 4])));
-          q.premultiply(parentInv.clone().multiply(turn).multiply(parent));
-        }
-        q.toArray(values, i);
-      }
-      tracks.push(new THREE.QuaternionKeyframeTrack(t.name, t.times, values));
-    } else if (prop === 'position' && name === 'Hips') {
-      const k = b.position.y / a.position.y;
-      const values = new Float32Array(t.values.length);
-      for (let i = 0; i < values.length; i += 3) {
-        values[i] = b.position.x + (t.values[i] - a.position.x) * k;
-        values[i + 1] = b.position.y + (t.values[i + 1] - a.position.y) * k;
-        values[i + 2] = b.position.z + (t.values[i + 2] - a.position.z) * k;
-      }
-      tracks.push(new THREE.VectorKeyframeTrack(t.name, t.times, values));
-    }
+  // 站姿：來源用動作檔的預設姿勢，人物用原本的站姿（還沒把手放下來之前）
+  src.updateMatrixWorld(true);
+  const now = names.map((n) => tb[n].quaternion.clone());
+  names.forEach((n) => tb[n].quaternion.copy(tb[n].userData.rest0));
+  tgt.updateMatrixWorld(true);
+  const rest = {};
+  for (const n of names) {
+    const s0 = sb[n].getWorldQuaternion(Q()), t0 = tb[n].getWorldQuaternion(Q());
+    // 四肢先轉到和來源同方向，站姿張手的角度不同也不影響
+    if (LIMBS.includes(n)) t0.premultiply(Q().setFromUnitVectors(boneDir(tb[n]), boneDir(sb[n])));
+    rest[n] = { sInv: s0.invert(), t0 };
   }
-  return new THREE.AnimationClip('walk', clip.duration, tracks);
+  const hipS = sb.Hips.getWorldPosition(V()), hipT = tb.Hips.getWorldPosition(V());
+  const floorY = Math.min(tb.LeftToeBase.getWorldPosition(V()).y, tb.RightToeBase.getWorldPosition(V()).y);
+  const k = hipT.y / hipS.y;
+  const upper = tb.Hips.parent;
+
+  const N = Math.max(8, Math.round(clip.duration * FPS));
+  const quats = Object.fromEntries(names.map((n) => [n, []]));
+  const hips = [], feet = [];
+  const action = mixer.clipAction(clip).play();
+  const first = V(), last = V();
+  action.time = 0; mixer.update(0); src.updateMatrixWorld(true); sb.Hips.getWorldPosition(first);
+  action.time = clip.duration - 1e-4; mixer.update(0); src.updateMatrixWorld(true); sb.Hips.getWorldPosition(last);
+  const out = new THREE.Vector3(0, 0, 1), w = Q(), p = V();
+  for (let i = 0; i <= N; i++) {
+    action.time = Math.min((i / N) * clip.duration, clip.duration - 1e-4);
+    mixer.update(0);
+    src.updateMatrixWorld(true);
+    // 臀部：去掉往前走的位移，只留上下起伏與左右擺動
+    sb.Hips.getWorldPosition(p).sub(hipS);
+    p.x -= (last.x - first.x) * (i / N) + first.x - hipS.x;
+    p.z -= (last.z - first.z) * (i / N) + first.z - hipS.z;
+    tb.Hips.position.copy(upper.worldToLocal(p.multiplyScalar(k).add(hipT)));
+    for (const n of names) { // 由上往下，先算父骨頭再算子骨頭
+      sb[n].getWorldQuaternion(w).multiply(rest[n].sInv);
+      if (n === 'LeftArm' || n === 'RightArm') w.premultiply(Q().setFromAxisAngle(out, (n === 'LeftArm' ? 1 : -1) * ARM_OUT[name]));
+      if (n === 'LeftForeArm' || n === 'RightForeArm') w.premultiply(Q().setFromAxisAngle(out, (n === 'LeftForeArm' ? 1 : -1) * ARM_OUT[name] * 0.6));
+      w.multiply(rest[n].t0);
+      tb[n].quaternion.copy(tb[n].parent.getWorldQuaternion(Q()).invert().multiply(w));
+      tb[n].updateMatrixWorld(true);
+      quats[n].push(...tb[n].quaternion.toArray());
+    }
+    hips.push(tb.Hips.position.clone());
+    feet.push(['LeftToeBase', 'RightToeBase'].map((n) => tb[n].getWorldPosition(V())));
+  }
+  mixer.stopAllAction();
+
+  // 最低的腳剛好踩到地
+  const low = Math.min(...feet.flat().map((f) => f.y));
+  const drop = upper.worldToLocal(new THREE.Vector3(0, floorY - low, 0)).sub(upper.worldToLocal(V()));
+  hips.forEach((h) => h.add(drop));
+
+  const dt = clip.duration / N;
+  const push = [];
+  let offset = 0, far = -Infinity;
+  for (let i = 0; i < N; i++) {
+    const lead = feet[i][0].z - feet[i][1].z;
+    if (lead > far) (far = lead), (offset = i / N);
+    for (const f of [0, 1]) if (Math.max(feet[i][f].y, feet[i + 1][f].y) - low < 0.03) push.push((feet[i][f].z - feet[i + 1][f].z) / dt);
+  }
+  push.sort((x, y) => x - y);
+  const speed = push[push.length >> 1] || 1;
+
+  // 還原成站姿
+  names.forEach((n, i) => tb[n].quaternion.copy(now[i]));
+  tb.Hips.position.copy(upper.worldToLocal(hipT.clone()));
+  tgt.updateMatrixWorld(true);
+  const times = Array.from({ length: N + 1 }, (_, i) => i * dt);
+  const tracks = names.map((n) => new THREE.QuaternionKeyframeTrack(`${n}.quaternion`, times, quats[n]));
+  tracks.push(new THREE.VectorKeyframeTrack('Hips.position', times, hips.flatMap((h) => h.toArray())));
+  return { clip: new THREE.AnimationClip(name, clip.duration, tracks), speed, offset };
 }
 
 const logos = {};
 const pending = new Map();
+let moves = null;
 
 async function build(key) {
   const def = MODELS[key];
-  const source = key === 'student-m1' ? null : await loadPerson('student-m1'); // 走路動作來自男 1
-  if (key !== 'student-m1' && !source) return null;
   try {
-    const gltf = await loader.loadAsync(BASE + def.file);
+    moves ??= Promise.all(Object.entries(MOVES).map(async ([n, f]) => [n, await loader.loadAsync(BASE + f)]));
+    const [gltf, sources] = await Promise.all([loader.loadAsync(BASE + def.file), moves]);
     if (def.logo) {
       logos[def.logo] ??= new THREE.ImageLoader().loadAsync(LOGOS[def.logo].src).catch(() => null);
       const img = await logos[def.logo];
@@ -311,8 +347,7 @@ async function build(key) {
     }
     firmHips(gltf.scene);
     lowerArms(gltf.scene);
-    const from = source?.gltf || gltf;
-    const walk = retargetWalk(from.animations[0], from.scene, gltf.scene);
+    const gaits = Object.fromEntries(sources.map(([n, m]) => [n, retarget(n, m, gltf.scene)]));
     gltf.scene.traverse((o) => {
       if (!o.isMesh) return;
       o.frustumCulled = false; // 骨架動畫會讓包圍盒跑掉，乾脆不裁切
@@ -324,7 +359,7 @@ async function build(key) {
       map.needsUpdate = true;
       o.material = new THREE.MeshLambertMaterial({ map });
     });
-    return { gltf, scene: gltf.scene, walk };
+    return { gltf, scene: gltf.scene, gaits };
   } catch (err) {
     console.warn(`人物模型 ${key} 讀取失敗，改用簡單造型`, err);
     return null;
@@ -337,12 +372,49 @@ export function loadPerson(key) {
   return pending.get(key);
 }
 
-/** 複製一個人物：回傳根節點、動畫控制器與走路動作。模型身高 1.2 公尺、面向 +z。 */
+/** 複製一個人物：回傳根節點與 move()。模型身高 1.2 公尺、面向 +z。 */
 export function spawnPerson(model) {
   const root = SkeletonUtils.clone(model.scene);
   const mixer = new THREE.AnimationMixer(root);
-  const walk = mixer.clipAction(model.walk);
-  walk.play();
-  walk.setEffectiveWeight(0);
-  return { root, mixer, walk };
+  const acts = Object.fromEntries(Object.entries(model.gaits).map(([n, g]) => {
+    const a = mixer.clipAction(g.clip);
+    a.play();
+    a.setEffectiveWeight(0);
+    return [n, a];
+  }));
+  let phase = Math.random();
+  let going = 0; // 0＝站著，1＝在動
+  let running = 0; // 0＝走路，1＝跑步
+  let grip = false; // 右手提著機器：手臂固定，不跟著擺
+
+  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion();
+  // 把某根骨頭轉到指定方向（人物自己的座標：+z 前、+x 左）
+  function aim(name, dir) {
+    const b = root.getObjectByName(name);
+    b.updateWorldMatrix(true, true);
+    b.children[0].getWorldPosition(v1).sub(b.getWorldPosition(v2)).normalize();
+    v2.set(...dir).normalize().applyQuaternion(root.getWorldQuaternion(q1));
+    q1.setFromUnitVectors(v1, v2).multiply(b.getWorldQuaternion(q2));
+    b.quaternion.copy(b.parent.getWorldQuaternion(q2).invert().multiply(q1));
+  }
+
+  /** speed：公尺／秒（以身高 1.2 公尺的比例）。腳步快慢由速度決定，腳踩地時不會滑動。 */
+  function move(speed, dt) {
+    going += ((speed > 0.05 ? 1 : 0) - going) * Math.min(1, dt * 9);
+    if (speed > 0.05) running += (THREE.MathUtils.smoothstep(speed, 1.55, 2.1) - running) * Math.min(1, dt * 6);
+    const rate = (n) => Math.min(n === 'run' ? 2.6 : 2.3, speed / (model.gaits[n].speed * model.gaits[n].clip.duration)); // 每秒幾個循環
+    phase = (phase + dt * THREE.MathUtils.lerp(rate('walk'), rate('run'), running)) % 1;
+    for (const n of ['walk', 'run']) {
+      const g = model.gaits[n];
+      acts[n].time = ((phase + g.offset) % 1) * g.clip.duration;
+      acts[n].setEffectiveWeight(going * (n === 'run' ? running : 1 - running));
+    }
+    mixer.update(0);
+    if (grip) {
+      aim('RightArm', [-0.42, -1, 0.12]);
+      aim('RightForeArm', [-0.12, -0.12, 1]);
+    }
+  }
+  move(0, 0);
+  return { root, move, setGrip: (on) => { grip = on; } };
 }

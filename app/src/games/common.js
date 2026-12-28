@@ -1,6 +1,7 @@
 // 3D 校園小遊戲的共用介面：開場說明、上方計時列、結算畫面、回到群島、寫入群島彩蛋。
 // 群島網站和 3D 地圖在同一個網域（hs14294hs13961.github.io），localStorage 共用，
 // 過關時直接把 `egg:<id>` 寫進群島的訪客進度，回到群島分頁就會跳出彩蛋卡。
+import { embedded, backToIslands, notifyReady } from '../ui/islands.js';
 
 const SAVE_KEY = 'tpes-islands-save-v1';
 const SLOT_COUNT = 3;
@@ -36,12 +37,6 @@ export function bestTime(id, seconds) {
   return { best, isNew: false };
 }
 
-/** 群島網站的網址（本機開發、預覽版、正式版各自對應）。 */
-export function islandsUrl() {
-  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return 'http://localhost:5180/';
-  return new URL(location.pathname.includes('/preview/') ? '../../tpes-islands/preview/' : '../tpes-islands/', location.href).href;
-}
-
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -56,17 +51,7 @@ function button(label, cls, onClick) {
   return b;
 }
 
-// 從群島頁面上的全螢幕框打開的（群島 ui/gameOverlay.js）：離開時通知群島把框收起來
 const params = new URLSearchParams(location.search);
-const embedded = window.parent !== window && params.get('embed') === '1';
-
-function backToIslands() {
-  if (embedded) {
-    window.parent.postMessage({ type: 'tpes-game', action: 'close' }, new URL(islandsUrl()).origin);
-    return;
-  }
-  location.href = islandsUrl();
-}
 
 /** 離開遊戲：在群島裡就收起來，不然回到一般的 3D 校園地圖。 */
 function leave() {
@@ -76,8 +61,7 @@ function leave() {
 
 export function createGameUi({ icon, title }) {
   document.body.classList.add('gaming');
-  // 告訴群島「遊戲畫面出來了」；群島等不到這句話，才會自己補一顆「回到群島」
-  if (embedded) window.parent.postMessage({ type: 'tpes-game', action: 'ready' }, new URL(islandsUrl()).origin);
+  notifyReady();
   const fromIslands = params.get('from') === 'islands';
 
   const bar = el('div', 'game-bar');

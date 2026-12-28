@@ -103,7 +103,6 @@ export function buildCollision(data) {
     const whole = { x0: -w / 2, x1: w / 2, z0: -d / 2, z1: d / 2 };
     if (['hut', 'clinic', 'center', 'shed', 'context'].includes(o.kind)) solid(o, whole, 0, h + 0.6);
     if (o.kind === 'stage') { solid(o, whole, h - 0.4, h + 0.9); solid(o, { ...whole, x0: w / 2 - 0.5 }, 0, h); }
-    if (o.kind === 'carport') solid(o, whole, h - 0.7, h + 0.2);
     switch (o.kind) {
       case 'stage':
       case 'hut':

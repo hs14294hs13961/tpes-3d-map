@@ -127,17 +127,30 @@ export function buildOutdoor(g, o) {
     }
     case 'carport': {
       const h = o.h ?? 3;
-      const rust = tileMat('rust', 2.4);
+      // 鐵皮頂已經拆掉（2026-12），只剩鋼管柱、斜樑和縱向的橫桿
+      const steel = mat(0x8f959b);
+      const beam = mat(0x7b5a4a); // 樑還留著鐵鏽
       const n = Math.max(2, Math.round(d / 5) + 1);
+      const front = w / 2 - 0.5; // 前排柱比較高
+      const post = (x, y, z) => {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, y, 10), steel);
+        m.position.set(x, y / 2, z);
+        m.castShadow = true;
+        g.add(m);
+      };
+      const slope = Math.atan2(0.6, front * 2);
       for (let i = 0; i < n; i++) {
         const z = -d / 2 + 0.3 + (i * (d - 0.6)) / (n - 1);
-        g.add(box(0.2, h, 0.2, mat(0x9ca3af), w / 2 - 0.5, h / 2, z));
-        g.add(box(0.2, h - 0.6, 0.2, mat(0x9ca3af), -w / 2 + 0.5, (h - 0.6) / 2, z));
+        post(front, h, z);
+        post(-front, h - 0.6, z);
+        const b = box((front * 2) / Math.cos(slope) + 0.6, 0.16, 0.1, beam, 0, h - 0.26, z);
+        b.rotation.z = slope;
+        g.add(b);
       }
-      const roof = box(w, 0.12, d, rust, 0, h - 0.25, 0);
-      metricUV(roof.geometry, w, 0.12, d, 1, 1);
-      roof.rotation.z = Math.atan2(0.6, w);
-      g.add(roof);
+      for (let i = 0; i < 4; i++) {
+        const x = -front + (i * front * 2) / 3;
+        g.add(box(0.08, 0.1, d - 0.3, beam, x, h - 0.6 + ((x + front) / (front * 2)) * 0.6 + 0.07, 0));
+      }
       g.add(flat(w, d, groundMat('concrete', 3), 0.025));
       // 停著的車：車頭朝外（+x），顏色照照片
       const colors = [0xffffff, 0x4b5057, 0xb5622c, 0xd9dde0, 0x39424e, 0x8a2b2b];

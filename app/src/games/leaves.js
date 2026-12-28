@@ -126,9 +126,11 @@ export function startGame({ scene, camera, walkControls, walk, enterWalk, hud, c
   walk.setKind('uncle');
   const blower = new THREE.Group();
   placeModel(blower, 'blower.glb', { fit: { d: 1.05 }, rotY: BLOWER_YAW });
-  blower.position.set(-0.36, 0.62, 0.32);
   blower.rotation.x = 0.2;
-  walk.hold(blower);
+  const grip = new THREE.Group(); // 位置＝離右手的距離
+  grip.position.set(-0.05, -0.47, 0.12);
+  grip.add(blower);
+  walk.hold(grip);
 
   // 跑來跑去的同學：繞著不同大小的橢圓跑
   const kids = [
@@ -298,7 +300,7 @@ export function startGame({ scene, camera, walkControls, walk, enterWalk, hud, c
         streakMesh.setMatrixAt(i, tmp.matrix);
       });
       streakMesh.instanceMatrix.needsUpdate = true;
-      blower.position.y = 0.62 + Math.random() * 0.006; // 引擎抖動
+      blower.position.y = Math.random() * 0.006; // 引擎抖動
     }
 
     // 同學跑步

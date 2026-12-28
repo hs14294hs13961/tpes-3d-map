@@ -4,7 +4,8 @@ import { createCharacter } from './character.js';
 
 const RADIUS = 0.3; // 人物碰撞半徑
 const EYE = 1.1; // 鏡頭看向人物的高度
-const WALK = 1.8; // 公尺／秒
+const WALK = 1.45; // 公尺／秒
+const JOG = 2.5; // 在戶外一直按著方向鍵，會自動小跑步，走完整個校園才不會太久
 const RUN = 3.6;
 const START = { x: -50, z: -1, heading: Math.PI / 2 }; // 正門進來，面向操場
 const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
@@ -18,6 +19,8 @@ export function createWalk({ scene, camera, controls, collision, joystick, onLev
   let target = null; // 點地面直接走去的點（找不到路線時的備案）
   let path = null; // 沿路線自動走：{ points, i, opts }
   let stuck = 0;
+  let held = 0; // 方向鍵已經按住幾秒
+  let cur = 0; // 目前速度：起步時慢慢加上去，不會瞬間彈出去
   let level = 'all';
   let active = false;
   let speedMul = () => 1; // 小遊戲用：踩到水窪變慢、撞到人暫停
@@ -165,12 +168,13 @@ export function createWalk({ scene, camera, controls, collision, joystick, onLev
     }
     const mag = Math.min(1, move.length());
     let speed = 0;
+    held = mag > 0.05 ? held + dt : 0;
     if (mag > 0.05) {
       // 自己操作就取消自動行走
       target = null;
       cancel('manual');
       move.normalize();
-      speed = joystick.active ? mag * RUN : keys.has('shift') ? RUN : WALK;
+      speed = joystick.active ? mag * RUN : keys.has('shift') ? RUN : level === 'all' && held > 0.9 && !steer ? JOG : WALK;
     } else if (path) {
       const p = path.points[path.i];
       move.set(p.x - pos.x, 0, p.z - pos.z);
@@ -197,6 +201,8 @@ export function createWalk({ scene, camera, controls, collision, joystick, onLev
     }
 
     speed *= speedMul();
+    cur = speed > cur ? Math.min(speed, cur + dt * 7) : speed;
+    speed = cur;
     let actual = 0;
     if (speed > 0) {
       const step = speed * dt;
